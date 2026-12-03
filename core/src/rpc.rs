@@ -125,11 +125,11 @@ pub(crate) fn dispatch(app: &Arc<App>, method: &str, params: Value) -> Result<Va
         }
         "list_rewrite_models" => to_value(crate::rewrite::list_models()?),
         "toggle_recording" => {
-            app.toggle(crate::app::Kind::Dictate);
+            app.toggle(crate::app::Kind::Dictate, None);
             Ok(Value::Null)
         }
         "toggle_capture" => {
-            app.toggle(crate::app::Kind::Capture);
+            app.toggle(crate::app::Kind::Capture, None);
             Ok(Value::Null)
         }
         "transcribe_file" => {

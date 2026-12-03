@@ -32,10 +32,13 @@ event loop, and a crash in native code cannot take the interface down with it. E
 4. `engine.rs` runs the model. Audio longer than 25 s is first split at pauses with Silero VAD.
 5. `textproc.rs` applies filler removal, spoken line breaks, and dictionary replacements.
 6. `paste.rs` puts the text on the clipboard, sends the paste keystroke, and restores the clipboard.
-Two variations on this path:
+
+Variations on this path:
 
 - **Writing as you speak.** The recorder also streams 16 kHz audio to a worker (`App::live_worker`) that runs the
   voice-activity model on it and performs steps 4–6 for each utterance as soon as the speaker pauses.
+- **Typing shortcut** (Windows). `mouse.rs` watches one mouse button and reports it to `App::on_hotkey` like a fourth
+  shortcut. In step 6, `keys.rs` then types the text key by key instead of pasting it.
 - **Computer audio.** The third shortcut records the default output device (a WASAPI loopback on Windows)
   through the same live path. Audio is streamed to the worker and dropped, so memory stays flat on long calls.
 - **Rewrite shortcut.** Between steps 5 and 6, `rewrite.rs` sends the text to OpenRouter and the reply is delivered

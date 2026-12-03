@@ -34,6 +34,15 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    /// A recording with nothing in it, for tests.
+    #[cfg(test)]
+    pub fn silent() -> Self {
+        Self {
+            stop: Arc::default(),
+            handle: std::thread::spawn(|| Ok(Vec::new())),
+        }
+    }
+
     /// Stops capture and returns the recording at 16 kHz mono.
     pub fn finish(self) -> Result<Vec<f32>, String> {
         self.stop.store(true, Ordering::SeqCst);

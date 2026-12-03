@@ -29,3 +29,7 @@ updates:
       interval: monthly
     commit-message:
       prefix: ci
+    # One pull request for all of them, instead of one per action and folder.
+    groups:
+      actions:
+        patterns: ['*']

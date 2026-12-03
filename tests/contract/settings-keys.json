@@ -6,6 +6,8 @@
   "launch_at_login",
   "mode",
   "model_id",
+  "mouse_button",
+  "mouse_mode",
   "output",
   "remove_fillers",
   "replacements",

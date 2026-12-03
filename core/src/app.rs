@@ -58,6 +58,8 @@ impl Kind {
 struct Session {
     recorder: Recorder,
     kind: Kind,
+    /// The shortcut slot that started it, `None` for the tray menu.
+    slot: Option<usize>,
     /// In live mode, the thread that writes text at each pause.
     live: Option<JoinHandle<LiveOutcome>>,
 }
@@ -75,8 +77,8 @@ pub struct App {
     phase: Mutex<Phase>,
     session: Mutex<Option<Session>>,
     engine: Mutex<Option<Engine>>,
-    /// One flag per shortcut: 0 is plain dictation, 1 is dictate-and-rewrite.
-    key_down: [AtomicBool; hotkey::SLOTS],
+    /// One flag per shortcut slot, and one for the mouse button.
+    key_down: [AtomicBool; hotkey::SLOTS + 1],
     /// OpenRouter key. Held in memory only; the shell stores it encrypted and passes it in.
     api_key: Mutex<Option<String>>,
     downloads: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -148,6 +150,12 @@ impl App {
         let old = self.settings.lock().unwrap().clone();
         if !matches!(new.mode.as_str(), "hold" | "toggle") {
             new.mode = "hold".into();
+        }
+        if !matches!(new.mouse_mode.as_str(), "hold" | "toggle") {
+            new.mouse_mode = "hold".into();
+        }
+        if crate::mouse::parse(&new.mouse_button).is_none() {
+            new.mouse_button = "none".into();
         }
         if !matches!(new.output.as_str(), "paste" | "type" | "copy") {
             new.output = "paste".into();
@@ -385,6 +393,8 @@ impl App {
             // Anything that writes while sound is still coming in is press-to-toggle: held
             // modifier keys would turn the paste into a different shortcut.
             match kind {
+                // A mouse button is not a modifier key, so it can be held either way.
+                _ if slot == hotkey::MOUSE => s.mouse_mode == "hold",
                 Kind::Dictate => s.mode == "hold" && s.timing != "live",
                 Kind::Rewrite => s.mode == "hold",
                 Kind::Capture => false,
@@ -396,29 +406,29 @@ impl App {
                 return;
             }
             if hold {
-                self.start_recording(kind);
+                self.start_recording(kind, Some(slot));
             } else {
-                self.toggle(kind);
+                self.toggle(kind, Some(slot));
             }
         } else {
             self.key_down[slot].store(false, Ordering::SeqCst);
             if hold {
                 // Releasing one shortcut must not end a recording another one started.
-                self.stop_recording(Some(kind));
+                self.stop_recording(Some(slot));
             }
         }
     }
 
-    pub fn toggle(self: &Arc<Self>, kind: Kind) {
+    pub fn toggle(self: &Arc<Self>, kind: Kind, slot: Option<usize>) {
         let phase = *self.phase.lock().unwrap();
         match phase {
-            Phase::Idle => self.start_recording(kind),
+            Phase::Idle => self.start_recording(kind, slot),
             Phase::Recording => self.stop_recording(None),
             Phase::Transcribing => {}
         }
     }
 
-    fn start_recording(self: &Arc<Self>, kind: Kind) {
+    fn start_recording(self: &Arc<Self>, kind: Kind, slot: Option<usize>) {
         let mut phase = self.phase.lock().unwrap();
         if *phase != Phase::Idle {
             return;
@@ -474,7 +484,7 @@ impl App {
                     std::thread::spawn(move || {
                         let (output, restore) = {
                             let s = app.settings.lock().unwrap();
-                            (s.output.clone(), s.restore_clipboard)
+                            (s.output_for(slot).to_string(), s.restore_clipboard)
                         };
                         app.live_worker(rx, &mut |text| paste::deliver(text, &output, restore))
                     })
@@ -482,6 +492,7 @@ impl App {
                 *self.session.lock().unwrap() = Some(Session {
                     recorder,
                     kind,
+                    slot,
                     live: worker,
                 });
                 *phase = Phase::Recording;
@@ -494,17 +505,28 @@ impl App {
         }
     }
 
-    /// Stops the recording. With `only`, does nothing unless the recording was started by
-    /// that kind of shortcut.
-    fn stop_recording(self: &Arc<Self>, only: Option<Kind>) {
+    /// Pretends that a shortcut slot has started a recording, without opening a microphone.
+    #[cfg(test)]
+    pub fn fake_recording(&self, slot: usize) {
+        *self.session.lock().unwrap() = Some(Session {
+            recorder: Recorder::silent(),
+            kind: Kind::from_slot(slot),
+            slot: Some(slot),
+            live: None,
+        });
+        *self.phase.lock().unwrap() = Phase::Recording;
+    }
+
+    /// Stops the recording. With `only`, does nothing unless that shortcut slot started it.
+    fn stop_recording(self: &Arc<Self>, only: Option<usize>) {
         let session = {
             let mut phase = self.phase.lock().unwrap();
             if *phase != Phase::Recording {
                 return;
             }
             let mut session = self.session.lock().unwrap();
-            if let (Some(only), Some(current)) = (only, session.as_ref()) {
-                if current.kind != only {
+            if let (Some(_), Some(current)) = (only, session.as_ref()) {
+                if current.slot != only {
                     return;
                 }
             }
@@ -560,7 +582,12 @@ impl App {
 
     /// Returns `Ok(true)` if text was delivered, `Ok(false)` if there was nothing to say.
     fn finish_session(&self, session: Session) -> Result<bool, String> {
-        let Session { recorder, kind, live } = session;
+        let Session {
+            recorder,
+            kind,
+            slot,
+            live,
+        } = session;
 
         if let Some(worker) = live {
             // Ending the recording closes the audio channel, which lets the worker finish.
@@ -593,7 +620,7 @@ impl App {
         }
 
         if kind != Kind::Rewrite {
-            paste::deliver(&text, &settings.output, settings.restore_clipboard)?;
+            paste::deliver(&text, settings.output_for(slot), settings.restore_clipboard)?;
             self.remember(&text, duration_ms, false);
             return Ok(true);
         }
