@@ -10,6 +10,10 @@ follow [Semantic Versioning](https://semver.org).
 - Typing shortcut (Windows). Record a spare mouse button under Settings to dictate with it. It types your words key
   by key, for apps that do not take pasted text, and has its own choice between holding and pressing to start and stop
 
+### Fixed
+
+- Updated two libraries with known vulnerabilities (`cookie` and `url`)
+
 ## 0.4.4
 
 ### Fixed

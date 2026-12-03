@@ -5,6 +5,7 @@
 //! that produce it on the current keyboard layout.
 
 /// The closest thing a plain keyboard can type, for characters most layouts have no key for.
+#[cfg(windows)]
 fn plain(c: char) -> Option<&'static str> {
     Some(match c {
         '\u{2018}' | '\u{2019}' => "'",
