@@ -36,6 +36,8 @@ Two variations on this path:
 
 - **Writing as you speak.** The recorder also streams 16 kHz audio to a worker (`App::live_worker`) that runs the
   voice-activity model on it and performs steps 4–6 for each utterance as soon as the speaker pauses.
+- **Typing shortcut** (Windows). `mouse.rs` watches one mouse button and reports it to `App::on_hotkey` like a fourth
+  shortcut. In step 6, `keys.rs` then types the text key by key instead of pasting it.
 - **Computer audio.** The third shortcut records the default output device (a WASAPI loopback on Windows)
   through the same live path. Audio is streamed to the worker and dropped, so memory stays flat on long calls.
 - **Rewrite shortcut.** Between steps 5 and 6, `rewrite.rs` sends the text to OpenRouter and the reply is delivered

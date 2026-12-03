@@ -8,6 +8,9 @@ export interface Replacement {
 
 export interface Settings {
   shortcut: string
+  /** The typing shortcut: dictates, then types the text key by key. Windows only. */
+  mouse_button: 'none' | 'middle' | 'back' | 'forward'
+  mouse_mode: 'hold' | 'toggle'
   mode: 'hold' | 'toggle'
   model_id: string | null
   language: string

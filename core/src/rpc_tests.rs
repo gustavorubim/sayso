@@ -301,3 +301,44 @@ fn recording_does_not_start_without_a_model() {
         json!({"phase": "idle"})
     );
 }
+
+#[test]
+fn the_shortcut_and_the_mouse_button_each_have_their_own_mode() {
+    use crate::hotkey::MOUSE;
+    const KEYS: usize = 0;
+
+    // (shortcut mode, mouse mode, when text is written, which one is let go, does that stop it)
+    for (keys, mouse, timing, slot, stops) in [
+        ("hold", "toggle", "after", KEYS, true),
+        ("hold", "toggle", "after", MOUSE, false),
+        ("toggle", "hold", "after", KEYS, false),
+        ("toggle", "hold", "after", MOUSE, true),
+        // Writing as you speak rules out holding keys, but not holding a mouse button.
+        ("hold", "hold", "live", KEYS, false),
+        ("hold", "hold", "live", MOUSE, true),
+    ] {
+        let (app, _) = app();
+        {
+            let mut s = app.settings.lock().unwrap();
+            s.mode = keys.into();
+            s.mouse_mode = mouse.into();
+            s.timing = timing.into();
+        }
+        app.fake_recording(slot);
+        app.on_hotkey(slot, false);
+        let recording = dispatch(&app, "get_status", Value::Null).unwrap()["phase"] == "recording";
+        assert_eq!(recording, !stops, "{keys}/{mouse}/{timing}, slot {slot}");
+    }
+}
+
+#[test]
+fn letting_go_of_one_button_does_not_end_what_the_other_started() {
+    let (app, _) = app();
+    app.fake_recording(crate::hotkey::MOUSE);
+    app.on_hotkey(0, true);
+    app.on_hotkey(0, false);
+    assert_eq!(
+        dispatch(&app, "get_status", Value::Null).unwrap(),
+        json!({"phase": "recording"})
+    );
+}

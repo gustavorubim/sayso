@@ -3,6 +3,13 @@
 Notable changes to Sayso. The format follows [Keep a Changelog](https://keepachangelog.com), and versions
 follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- Typing shortcut (Windows). Record a spare mouse button under Settings to dictate with it. It types your words key
+  by key, for apps that do not take pasted text, and has its own choice between holding and pressing to start and stop
+
 ## 0.4.4
 
 ### Fixed

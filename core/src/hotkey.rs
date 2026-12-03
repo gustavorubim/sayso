@@ -13,9 +13,12 @@ use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 use crate::app::App;
-use crate::rpc;
+use crate::{mouse, rpc};
 
 pub const SLOTS: usize = 3;
+
+/// The mouse button reports presses like a fourth shortcut, which dictates.
+pub const MOUSE: usize = SLOTS;
 
 pub enum HotkeyCmd {
     /// Register `shortcut` in a slot, or clear the slot with `None`. The result is sent back.
@@ -81,9 +84,20 @@ pub fn run(app: Arc<App>, commands: Receiver<HotkeyCmd>) -> ! {
         }
     }
 
+    let (mouse_tx, mouse_events) = std::sync::mpsc::channel();
+    let mut mouse_watcher = mouse::Watcher::new(mouse_tx);
+
     let events = GlobalHotKeyEvent::receiver();
     loop {
         pump();
+
+        let button = mouse::parse(&app.settings.lock().unwrap().mouse_button);
+        if let Err(e) = mouse_watcher.watch(button) {
+            rpc::emit("hotkey-error", e);
+        }
+        while let Ok(pressed) = mouse_events.try_recv() {
+            app.on_hotkey(MOUSE, pressed);
+        }
 
         while let Ok(event) = events.try_recv() {
             if let Some(slot) = registered.slot_of(event.id) {

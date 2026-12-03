@@ -314,6 +314,69 @@ describe('settings', () => {
     await waitFor(() => expect(lastSave(core)?.launch_at_login).toBe(true))
   })
 
+  describe('typing shortcut', () => {
+    const record = (): void => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record the typing shortcut' }))
+    }
+    const onWindows = async (mouse_button: 'none' | 'back'): Promise<Awaited<ReturnType<typeof start>>> => {
+      vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+      const core = await start({ ...withModel, settings: { model_id: 'fast', mouse_button } })
+      await open('Settings')
+      return core
+    }
+    afterEach(() => void vi.restoreAllMocks())
+
+    it('is set by pressing the button', async () => {
+      const core = await onWindows('none')
+      record()
+      await screen.findByText('Press the mouse button…')
+      // The left button is needed for everything else, so it is never taken.
+      fireEvent.mouseUp(window, { button: 0 })
+      fireEvent.keyDown(window, { code: 'F13' })
+      expect(await screen.findByText(/That sent a key/)).toBeTruthy()
+      expect(core.callsTo('save_settings')).toEqual([])
+      fireEvent.mouseUp(window, { button: 4 })
+      await waitFor(() => expect(lastSave(core)?.mouse_button).toBe('forward'))
+      expect(await screen.findByText('Mouse side button (forward)')).toBeTruthy()
+    })
+
+    it('frees the current button while recording and restores it on cancel', async () => {
+      const core = await onWindows('back')
+      for (const cancel of [
+        () => fireEvent.keyDown(window, { code: 'Escape' }),
+        () => fireEvent.click(screen.getByRole('button', { name: 'Cancel recording the typing shortcut' })),
+        () => fireEvent.blur(window),
+        () => open('History')
+      ]) {
+        record()
+        await screen.findByText('Press the mouse button…')
+        expect(lastSave(core)?.mouse_button).toBe('none')
+        await cancel()
+        await waitFor(() => expect(lastSave(core)?.mouse_button).toBe('back'))
+        expect(screen.queryByText('Press the mouse button…')).toBeNull()
+      }
+    })
+
+    it('has its own hold-or-press choice', async () => {
+      const core = await onWindows('back')
+      fireEvent.change(screen.getByLabelText('How the typing shortcut works'), { target: { value: 'toggle' } })
+      await waitFor(() => expect(lastSave(core)?.mouse_mode).toBe('toggle'))
+      expect(lastSave(core)?.mode).toBe('hold')
+    })
+
+    it('can be removed', async () => {
+      const core = await onWindows('back')
+      fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+      await waitFor(() => expect(lastSave(core)?.mouse_button).toBe('none'))
+    })
+
+    it('is not offered on other systems', async () => {
+      await start(withModel)
+      await open('Settings')
+      expect(screen.queryByText('Typing shortcut')).toBeNull()
+    })
+  })
+
   it('locks hold-or-toggle while writing as you speak', async () => {
     const core = await start(withModel)
     await open('Settings')

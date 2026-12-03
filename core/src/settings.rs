@@ -13,6 +13,11 @@ pub struct Replacement {
 pub struct Settings {
     /// Accelerator such as `Ctrl+Shift+Space` (key part is a KeyboardEvent.code name).
     pub shortcut: String,
+    /// The typing shortcut, a mouse button that dictates and types the text key by key: `none`, `middle`,
+    /// `back` or `forward`. Windows only.
+    pub mouse_button: String,
+    /// Like `mode`, for the mouse button.
+    pub mouse_mode: String,
     /// `hold` (push to talk) or `toggle` (press to start, press to stop).
     pub mode: String,
     pub model_id: Option<String>,
@@ -56,6 +61,8 @@ impl Default for Settings {
             } else {
                 "Ctrl+Shift+Space".into()
             },
+            mouse_button: "none".into(),
+            mouse_mode: "hold".into(),
             mode: "hold".into(),
             model_id: None,
             language: "auto".into(),
@@ -98,6 +105,15 @@ impl Settings {
             self.rewrite_enabled.then(|| self.rewrite_shortcut.clone()),
             self.capture_enabled.then(|| self.capture_shortcut.clone()),
         ]
+    }
+
+    /// How to write text from a recording that the given shortcut slot started.
+    pub fn output_for(&self, slot: Option<usize>) -> &str {
+        if slot == Some(crate::hotkey::MOUSE) {
+            "keys"
+        } else {
+            &self.output
+        }
     }
 
     pub fn load(path: &Path) -> Self {
@@ -194,6 +210,14 @@ mod tests {
         };
         s.save(&dir.join("settings.json")).unwrap();
         assert_eq!(Settings::load(&dir.join("settings.json")), s);
+    }
+
+    #[test]
+    fn only_the_mouse_button_types_key_by_key() {
+        let s = Settings::default();
+        assert_eq!(s.output_for(Some(crate::hotkey::MOUSE)), "keys");
+        assert_eq!(s.output_for(Some(0)), "paste");
+        assert_eq!(s.output_for(None), "paste");
     }
 
     #[test]

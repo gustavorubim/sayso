@@ -5,6 +5,8 @@ import type { CoreEvents, HistoryItem, ModelInfo, Settings, SttApi, UpdateState 
 
 export const DEFAULT_SETTINGS: Settings = {
   shortcut: 'Ctrl+Shift+Space',
+  mouse_button: 'none',
+  mouse_mode: 'hold',
   mode: 'hold',
   model_id: null,
   language: 'auto',

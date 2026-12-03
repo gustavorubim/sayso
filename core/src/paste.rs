@@ -61,10 +61,11 @@ fn press_paste(enigo: &mut Enigo) -> Result<(), String> {
     result
 }
 
-/// `output` is `paste`, `type` or `copy` (see `Settings::output`).
+/// `output` is `paste`, `type`, `copy` (see `Settings::output`) or `keys` (see `keys.rs`).
 pub fn deliver(text: &str, output: &str, restore_clipboard: bool) -> Result<(), String> {
     match output {
         "copy" => copy(text),
+        "keys" => crate::keys::type_text(text),
         "type" => enigo()?.text(text).map_err(|e| format!("Could not type the text: {e}")),
         _ => {
             let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Clipboard unavailable: {e}"))?;

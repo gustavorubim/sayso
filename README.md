@@ -19,6 +19,8 @@ While you speak, a small indicator at the bottom of the screen shows your voice 
 ## Features
 
 - **One global shortcut.** Hold to talk, or press once to start and again to stop. You pick the keys.
+- **Typing shortcut.** On Windows, a spare mouse button can dictate too. It types your words key by key, for apps that
+  do not take pasted text.
 - **Text lands at the cursor.** Pasted in one go (your clipboard is put back afterwards), typed out key by key for
   apps that block pasting, or just copied.
 - **Write as you speak.** Optionally, each sentence is typed as soon as you pause, while you keep talking, instead of

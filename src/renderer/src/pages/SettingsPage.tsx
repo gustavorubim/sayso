@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Settings } from '../../../shared/types'
 import type { AppState } from '../App'
-import { Field, ShortcutInput, Toggle } from '../components'
+import { Field, MouseButtonInput, ShortcutInput, Toggle } from '../components'
 
 const isLinux = navigator.platform.toLowerCase().includes('linux')
 
@@ -30,6 +30,7 @@ export function SettingsPage(s: AppState): React.JSX.Element {
   }, [])
 
   const { settings, update } = s
+  const isWindows = navigator.platform.startsWith('Win')
   // Keep a saved device selectable even while it is unplugged.
   const deviceOptions =
     settings.input_device && !devices.includes(settings.input_device) ? [settings.input_device, ...devices] : devices
@@ -43,28 +44,14 @@ export function SettingsPage(s: AppState): React.JSX.Element {
       <section className="block">
         <h2>Shortcut</h2>
         <div className="panel">
-          <Field label="Dictation shortcut" hint="Works in every app while Sayso is running.">
+          <Field
+            label={settings.output === 'paste' ? 'Paste shortcut' : 'Dictation shortcut'}
+            hint="Works in every app while Sayso is running."
+          >
             <ShortcutInput value={settings.shortcut} onChange={(shortcut) => update({ shortcut })} />
           </Field>
           <Field
-            label="When text is written"
-            hint={
-              settings.timing === 'live'
-                ? 'Each sentence appears as soon as you pause, while you keep talking.'
-                : 'Everything you said appears at once when you finish.'
-            }
-          >
-            <select
-              value={settings.timing}
-              onChange={(e) => void update({ timing: e.target.value as Settings['timing'] })}
-              aria-label="When text is written"
-            >
-              <option value="after">After I finish speaking</option>
-              <option value="live">As I speak, at each pause</option>
-            </select>
-          </Field>
-          <Field
-            label="How it works"
+            label="How the shortcut works"
             hint={
               settings.timing === 'live'
                 ? 'Writing as you speak always uses press to start and stop: held keys would get in the way of the text being typed.'
@@ -81,6 +68,50 @@ export function SettingsPage(s: AppState): React.JSX.Element {
             >
               <option value="hold">Hold to talk</option>
               <option value="toggle">Press to start and stop</option>
+            </select>
+          </Field>
+          {isWindows && (
+            <Field
+              label="Typing shortcut"
+              hint="A mouse button that types your words key by key, for apps that do not take pasted text. It stops doing its usual job."
+            >
+              <MouseButtonInput value={settings.mouse_button} onChange={(mouse_button) => update({ mouse_button })} />
+            </Field>
+          )}
+          {isWindows && (
+            <Field
+              label="How the typing shortcut works"
+              hint={
+                settings.mouse_mode === 'hold'
+                  ? 'Records while the button is held down.'
+                  : 'Press once to start, again to stop.'
+              }
+            >
+              <select
+                value={settings.mouse_mode}
+                onChange={(e) => void update({ mouse_mode: e.target.value as Settings['mouse_mode'] })}
+                aria-label="How the typing shortcut works"
+              >
+                <option value="hold">Hold to talk</option>
+                <option value="toggle">Press to start and stop</option>
+              </select>
+            </Field>
+          )}
+          <Field
+            label="When text is written"
+            hint={
+              settings.timing === 'live'
+                ? 'Each sentence appears as soon as you pause, while you keep talking.'
+                : 'Everything you said appears at once when you finish.'
+            }
+          >
+            <select
+              value={settings.timing}
+              onChange={(e) => void update({ timing: e.target.value as Settings['timing'] })}
+              aria-label="When text is written"
+            >
+              <option value="after">After I finish speaking</option>
+              <option value="live">As I speak, at each pause</option>
             </select>
           </Field>
         </div>
