@@ -67,6 +67,8 @@ const RENDERER_METHODS = new Set([
   'clear_history',
   'copy_text',
   'list_rewrite_models',
+  'get_spending',
+  'get_account_usage',
   'rewrite_text'
 ])
 

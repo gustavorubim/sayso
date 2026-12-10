@@ -12,11 +12,13 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::audio::{self, Recorder, Source, SAMPLE_RATE};
+use crate::cloud::Usage;
 use crate::engine::{self, Engine};
 use crate::history::{self, HistoryItem};
 use crate::hotkey::{self, HotkeyCmd};
 use crate::settings::Settings;
-use crate::{models, paste, rewrite, rpc, textproc};
+use crate::spending::{self, Hour, Spending};
+use crate::{cloud, models, paste, rewrite, rpc, textproc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Phase {
@@ -68,6 +70,17 @@ struct LiveOutcome {
     text: String,
     samples: usize,
     error: Option<String>,
+    /// What the cloud charged for it, in US dollars.
+    cost: f64,
+}
+
+/// The text of a recording, and what came with it.
+pub(crate) struct Transcript {
+    pub text: String,
+    /// Set when the cloud model failed and a model on this computer wrote the text instead.
+    pub warning: Option<String>,
+    /// What the cloud charged, in US dollars. Zero for a model on this computer.
+    pub cost: f64,
 }
 
 pub struct App {
@@ -83,6 +96,8 @@ pub struct App {
     api_key: Mutex<Option<String>>,
     downloads: Mutex<HashMap<String, Arc<AtomicBool>>>,
     hotkey_tx: Mutex<Sender<HotkeyCmd>>,
+    /// What the cloud has cost, per hour, and since Sayso started.
+    spending: Mutex<(Vec<Hour>, Hour)>,
 }
 
 fn emit_status(phase: &'static str, message: Option<String>) {
@@ -102,6 +117,7 @@ impl App {
     pub fn new(data_dir: PathBuf, hotkey_tx: Sender<HotkeyCmd>) -> Self {
         let settings = Settings::load(&data_dir.join("settings.json"));
         let history = history::load(&data_dir.join("history.json"));
+        let spent = spending::load(&data_dir.join("spending.json"));
         Self {
             data_dir,
             settings: Mutex::new(settings),
@@ -113,6 +129,7 @@ impl App {
             api_key: Mutex::new(None),
             downloads: Mutex::new(HashMap::new()),
             hotkey_tx: Mutex::new(hotkey_tx),
+            spending: Mutex::new((spent, Hour::default())),
         }
     }
 
@@ -142,6 +159,44 @@ impl App {
 
     pub fn set_api_key(&self, key: Option<String>) {
         *self.api_key.lock().unwrap() = key;
+    }
+
+    pub fn has_api_key(&self) -> bool {
+        self.api_key.lock().unwrap().is_some()
+    }
+
+    /// What the OpenRouter account behind the key has spent, across every app that uses it.
+    pub fn account_usage(&self) -> Result<cloud::AccountUsage, String> {
+        let key = self
+            .api_key
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or("Add your OpenRouter API key first.")?;
+        cloud::account_usage(&key)
+    }
+
+    // ---- spending -------------------------------------------------------
+
+    /// Adds what a cloud request cost to the running totals.
+    fn charge(&self, usage: Usage, rewrite: bool) {
+        if usage.requests == 0 {
+            return;
+        }
+        let mut spent = self.spending.lock().unwrap();
+        let (hours, session) = &mut *spent;
+        spending::add_to(session, usage, rewrite);
+        spending::record(hours, spending::current_hour(), usage, rewrite);
+        spending::save(&self.data_dir.join("spending.json"), hours);
+        rpc::emit("spending-changed", ());
+    }
+
+    pub fn spending(&self) -> Spending {
+        let spent = self.spending.lock().unwrap();
+        Spending {
+            session: spent.1,
+            hours: spent.0.clone(),
+        }
     }
 
     // ---- settings -------------------------------------------------------
@@ -293,10 +348,19 @@ impl App {
             (s.model_id.clone(), s.language.clone())
         };
         let model_id = model_id.ok_or("Choose a speech model first.")?;
+        if cloud::find(&model_id).is_some() {
+            // Nothing to load, and the memory a local model holds is better given back.
+            *slot = None;
+            return Ok(());
+        }
         let model = models::find(&model_id).ok_or("The selected model no longer exists. Choose another one.")?;
-        let language = model.resolve_language(&language);
+        self.load_engine(slot, model, &language)
+    }
+
+    fn load_engine(&self, slot: &mut Option<Engine>, model: &models::ModelDef, language: &str) -> Result<(), String> {
+        let language = model.resolve_language(language);
         if let Some(engine) = slot.as_ref() {
-            if engine.model_id == model_id && engine.language == language {
+            if engine.model_id == model.id && engine.language == language {
                 return Ok(());
             }
         }
@@ -312,11 +376,7 @@ impl App {
     pub fn transcribe_file(&self, path: &str) -> Result<String, String> {
         let wave = read_wave(path)?;
         let samples = audio::resample(wave.samples(), wave.sample_rate() as u32);
-        let raw = {
-            let mut engine = self.engine.lock().unwrap();
-            self.ensure_engine(&mut engine)?;
-            engine.as_ref().expect("engine loaded").transcribe(&samples)
-        };
+        let raw = self.transcribe_samples(&samples)?;
         let settings = self.settings.lock().unwrap().clone();
         Ok(textproc::process(&raw, &settings))
     }
@@ -361,7 +421,16 @@ impl App {
             let s = self.settings.lock().unwrap();
             (s.rewrite_model.clone(), s.rewrite_prompt.clone())
         };
-        rewrite::rewrite(&key, &model, &prompt, text)
+        let (text, cost) = rewrite::rewrite(&key, &model, &prompt, text)?;
+        self.charge(
+            Usage {
+                cost,
+                seconds: 0.0,
+                requests: 1,
+            },
+            true,
+        );
+        Ok(text)
     }
 
     // ---- history --------------------------------------------------------
@@ -437,14 +506,27 @@ impl App {
             let s = self.settings.lock().unwrap();
             (s.model_id.clone(), s.input_device.clone(), s.timing.clone())
         };
-        let installed = model_id
-            .as_deref()
-            .and_then(models::find)
-            .map(|m| m.is_installed(&self.models_dir()))
-            .unwrap_or(false);
-        if !installed {
-            emit_status("error", Some("Download a speech model first".into()));
-            return;
+        if let Some(model) = model_id.as_deref().and_then(cloud::find) {
+            if !self.has_api_key() {
+                emit_status(
+                    "error",
+                    Some(format!(
+                        "Add your OpenRouter API key under Rewrite to use {}",
+                        model.name
+                    )),
+                );
+                return;
+            }
+        } else {
+            let installed = model_id
+                .as_deref()
+                .and_then(models::find)
+                .map(|m| m.is_installed(&self.models_dir()))
+                .unwrap_or(false);
+            if !installed {
+                emit_status("error", Some("Download a speech model first".into()));
+                return;
+            }
         }
         if kind == Kind::Rewrite && self.api_key.lock().unwrap().is_none() {
             emit_status("error", Some("Add your OpenRouter API key under Rewrite first".into()));
@@ -551,12 +633,68 @@ impl App {
     }
 
     pub(crate) fn transcribe_samples(&self, samples: &[f32]) -> Result<String, String> {
-        let mut engine = self.engine.lock().unwrap();
-        self.ensure_engine(&mut engine)?;
-        Ok(engine.as_ref().expect("engine loaded").transcribe(samples))
+        self.transcribe(samples).map(|t| t.text)
     }
 
-    pub(crate) fn remember(&self, text: &str, duration_ms: u64, rewritten: bool) {
+    /// Transcribes 16 kHz audio with the chosen model, in the cloud or on this computer. When
+    /// a cloud model fails, a model on this computer writes the text instead, if there is one,
+    /// so nothing that was said is lost.
+    pub(crate) fn transcribe(&self, samples: &[f32]) -> Result<Transcript, String> {
+        let settings = self.settings.lock().unwrap().clone();
+        let Some(model) = settings.model_id.as_deref().and_then(cloud::find) else {
+            let mut engine = self.engine.lock().unwrap();
+            self.ensure_engine(&mut engine)?;
+            let text = engine.as_ref().expect("engine loaded").transcribe(samples);
+            return Ok(Transcript {
+                text,
+                warning: None,
+                cost: 0.0,
+            });
+        };
+        let key = self.api_key.lock().unwrap().clone();
+        let mut usage = Usage::default();
+        let result = match key {
+            Some(key) => cloud::transcribe(
+                &key,
+                model.id,
+                samples,
+                &settings.language,
+                &cloud::keyterms(&settings.replacements),
+                &mut usage,
+            ),
+            None => Err(format!(
+                "Add your OpenRouter API key under Rewrite to use {}.",
+                model.name
+            )),
+        };
+        // Charged even when a later piece of a long recording failed.
+        self.charge(usage, false);
+        let error = match result {
+            Ok(text) => {
+                return Ok(Transcript {
+                    text,
+                    warning: None,
+                    cost: usage.cost,
+                })
+            }
+            Err(e) => e,
+        };
+        let Some(local) = models::first_installed(&self.models_dir()) else {
+            return Err(error);
+        };
+        let mut engine = self.engine.lock().unwrap();
+        self.load_engine(&mut engine, local, &settings.language)?;
+        Ok(Transcript {
+            text: engine.as_ref().expect("engine loaded").transcribe(samples),
+            warning: Some(format!(
+                "{error} Your words were transcribed on this computer with {} instead.",
+                local.name
+            )),
+            cost: usage.cost,
+        })
+    }
+
+    pub(crate) fn remember(&self, text: &str, duration_ms: u64, rewritten: bool, cost: f64) {
         let (save, model) = {
             let s = self.settings.lock().unwrap();
             (s.save_history, s.model_id.clone().unwrap_or_default())
@@ -574,6 +712,7 @@ impl App {
                 model,
                 duration_ms,
                 rewritten,
+                cost: (cost > 0.0).then_some(cost),
             },
         );
         items.truncate(history::MAX_ITEMS);
@@ -596,7 +735,7 @@ impl App {
                 .join()
                 .map_err(|_| "Live writing stopped unexpectedly.".to_string())?;
             let duration_ms = outcome.samples as u64 * 1000 / SAMPLE_RATE as u64;
-            self.remember(&outcome.text, duration_ms, false);
+            self.remember(&outcome.text, duration_ms, false, outcome.cost);
             return match outcome.error {
                 Some(e) => Err(e),
                 None => Ok(!outcome.text.is_empty()),
@@ -612,17 +751,23 @@ impl App {
             return Err("Heard only silence. Check the microphone in Settings.".into());
         }
 
-        let raw = self.transcribe_samples(&samples)?;
+        let transcript = self.transcribe(&samples)?;
         let settings = self.settings.lock().unwrap().clone();
-        let text = textproc::process(&raw, &settings);
+        let text = textproc::process(&transcript.text, &settings);
+        // A cloud model that failed: the words were still written, so say why only afterwards.
+        let warn = |result: Result<bool, String>| match (&transcript.warning, result) {
+            (Some(w), Ok(_)) => Err(w.clone()),
+            (Some(w), Err(e)) => Err(format!("{w} {e}")),
+            (None, result) => result,
+        };
         if text.is_empty() {
-            return Ok(false);
+            return warn(Ok(false));
         }
 
         if kind != Kind::Rewrite {
             paste::deliver(&text, settings.output_for(slot), settings.restore_clipboard)?;
-            self.remember(&text, duration_ms, false);
-            return Ok(true);
+            self.remember(&text, duration_ms, false, transcript.cost);
+            return warn(Ok(true));
         }
 
         emit_status("rewriting", None);
@@ -632,19 +777,27 @@ impl App {
             None => Err("Add your OpenRouter API key under Rewrite first.".to_string()),
         };
         match rewritten {
-            Ok(mut better) => {
+            Ok((mut better, cost)) => {
+                self.charge(
+                    Usage {
+                        cost,
+                        seconds: 0.0,
+                        requests: 1,
+                    },
+                    true,
+                );
                 if settings.trailing_space && !better.ends_with('\n') {
                     better.push(' ');
                 }
                 paste::deliver(&better, &settings.output, settings.restore_clipboard)?;
-                self.remember(&better, duration_ms, true);
-                Ok(true)
+                self.remember(&better, duration_ms, true, transcript.cost + cost);
+                warn(Ok(true))
             }
             Err(e) => {
                 // Don't lose what was said: deliver the plain transcript and say why.
                 paste::deliver(&text, &settings.output, settings.restore_clipboard)?;
-                self.remember(&text, duration_ms, false);
-                Err(format!("{e} Your words were written without the rewrite."))
+                self.remember(&text, duration_ms, false, transcript.cost);
+                warn(Err(format!("{e} Your words were written without the rewrite.")))
             }
         }
     }
@@ -666,17 +819,25 @@ impl App {
                 text: String::new(),
                 samples,
                 error: Some("Live writing could not start: the voice-activity model did not load.".into()),
+                cost: 0.0,
             };
         };
 
         let mut written = String::new();
         let mut error: Option<String> = None;
+        let mut cost = 0.0;
+        let mut warning: Option<String> = None;
         let mut write = |segment: &[f32]| {
             if error.is_some() {
                 return;
             }
-            let result = self.transcribe_samples(segment).and_then(|raw| {
-                let text = textproc::process(&raw, &settings);
+            let result = self.transcribe(segment).and_then(|transcript| {
+                cost += transcript.cost;
+                if transcript.warning.is_some() && warning.is_none() {
+                    // Keep writing; say why once the recording ends.
+                    warning = transcript.warning;
+                }
+                let text = textproc::process(&transcript.text, &settings);
                 if text.is_empty() {
                     return Ok(());
                 }
@@ -712,7 +873,8 @@ impl App {
         LiveOutcome {
             text: written,
             samples,
-            error,
+            error: error.or(warning),
+            cost,
         }
     }
 }

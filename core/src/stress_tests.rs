@@ -65,7 +65,7 @@ fn requests_from_many_threads_at_once_do_not_deadlock_or_corrupt_state() {
                                 s.trailing_space = t % 2 == 0;
                                 app.save_settings(s).unwrap();
                             }
-                            1 => app.remember(&format!("thread {t} dictation {i}"), 1000, false),
+                            1 => app.remember(&format!("thread {t} dictation {i}"), 1000, false, 0.0),
                             2 => {
                                 let listed = dispatch(&app, "get_history", Value::Null).unwrap();
                                 if let Some(first) = listed.as_array().and_then(|a| a.first()) {
@@ -200,7 +200,7 @@ fn mashing_every_shortcut_without_a_model_does_nothing_harmful() {
 fn history_never_grows_past_its_limit() {
     let (app, dir) = app();
     for i in 0..history::MAX_ITEMS + 250 {
-        app.remember(&format!("dictation number {i}"), 900, i % 2 == 0);
+        app.remember(&format!("dictation number {i}"), 900, i % 2 == 0, 0.0);
     }
     let items = app.history.lock().unwrap().clone();
     assert_eq!(items.len(), history::MAX_ITEMS);
@@ -213,10 +213,10 @@ fn history_never_grows_past_its_limit() {
 
     // Nothing is kept when history is switched off, and empty text is never an entry.
     app.settings.lock().unwrap().save_history = false;
-    app.remember("private", 900, false);
+    app.remember("private", 900, false, 0.0);
     assert_ne!(app.history.lock().unwrap()[0].text, "private");
     app.settings.lock().unwrap().save_history = true;
-    app.remember("   ", 900, false);
+    app.remember("   ", 900, false, 0.0);
     assert_eq!(app.history.lock().unwrap().len(), history::MAX_ITEMS);
 }
 

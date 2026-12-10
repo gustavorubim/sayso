@@ -46,8 +46,17 @@ export interface ModelInfo {
   auto_language: boolean
   size_bytes: number
   recommended: boolean
+  /** For a cloud model: whether there is an OpenRouter key to use it with. */
   installed: boolean
   downloading: boolean
+  /** Runs in the cloud, through OpenRouter, instead of on this computer. */
+  cloud: boolean
+  /** Cloud models only. */
+  maker: string | null
+  /** Cloud models only: word error rate in percent. Lower is better. */
+  error_rate: number | null
+  /** Cloud models only: roughly what an hour of speech costs, in US dollars. */
+  dollars_per_hour: number | null
 }
 
 export interface HistoryItem {
@@ -57,6 +66,36 @@ export interface HistoryItem {
   duration_ms: number
   words: number
   rewritten: boolean
+  /** What the cloud charged for it, in US dollars. Absent when it stayed on this computer. */
+  cost?: number
+}
+
+/** What the cloud cost in one hour (or, for `session`, since Sayso started). */
+export interface SpendingHour {
+  /** Hours since the Unix epoch, UTC. */
+  hour: number
+  /** US dollars for cloud transcription. */
+  transcribe: number
+  /** US dollars for rewriting. */
+  rewrite: number
+  /** Seconds of audio sent to the cloud. */
+  seconds: number
+  requests: number
+}
+
+export interface Spending {
+  session: SpendingHour
+  /** Oldest first. */
+  hours: SpendingHour[]
+}
+
+/** What the OpenRouter account has spent, across every app using the key. UTC days and weeks. */
+export interface AccountUsage {
+  daily: number
+  weekly: number
+  monthly: number
+  total: number
+  limit_remaining: number | null
 }
 
 export type Phase = 'idle' | 'recording' | 'transcribing' | 'rewriting' | 'done' | 'error'
@@ -92,6 +131,7 @@ export interface CoreEvents {
   'download-progress': DownloadProgress
   'settings-changed': Settings
   'history-changed': null
+  'spending-changed': null
   'hotkey-error': string
   engine: 'loading' | 'ready' | 'failed'
   'core-exit': string
@@ -115,6 +155,8 @@ export interface CoreMethods {
   toggle_recording: { params: void; result: null }
   toggle_capture: { params: void; result: null }
   copy_text: { params: { text: string }; result: null }
+  get_spending: { params: void; result: Spending }
+  get_account_usage: { params: void; result: AccountUsage }
 }
 
 export interface AppInfo {

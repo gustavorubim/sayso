@@ -3,6 +3,18 @@
 Notable changes to Sayso. The format follows [Keep a Changelog](https://keepachangelog.com), and versions
 follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- Cloud speech models. Under Speech models, pick one of seven of the most accurate transcription models on
+  OpenRouter (Microsoft, Mistral, ElevenLabs, xAI, Google and OpenAI), using the same API key as Rewrite. Each shows
+  its accuracy and roughly what an hour of speech costs. Dictionary words are passed on as hints. If the cloud cannot
+  be reached, a model on this computer writes your words instead, if you have downloaded one
+- A tracker of what the cloud has cost since Sayso started, today, this week and this month, from the cost OpenRouter
+  reports with every request, plus what the whole OpenRouter account has spent. History shows the cost of each
+  dictation
+
 ## 0.5.0
 
 ### Added

@@ -1,6 +1,7 @@
 import type { AppState } from '../App'
 import { Keys } from '../components'
 import { timeAgo } from '../format'
+import { SpendingSummary } from '../spending'
 
 export function HomePage(s: AppState): React.JSX.Element {
   const active = s.models.find((m) => m.id === s.settings.model_id && m.installed)
@@ -26,7 +27,7 @@ export function HomePage(s: AppState): React.JSX.Element {
           {s.status.phase === 'transcribing' && 'Writing…'}
           {s.status.phase === 'rewriting' && 'Polishing the wording…'}
           {!live && active && s.engine === 'loading' && `Loading ${active.name}…`}
-          {!live && active && s.engine !== 'loading' && `Ready with ${active.name}.`}
+          {!live && active && (active.cloud || s.engine !== 'loading') && `Ready with ${active.name}.`}
           {!live && !active && 'One step left: choose a speech model.'}
         </p>
         {!active && (
@@ -63,6 +64,13 @@ export function HomePage(s: AppState): React.JSX.Element {
             It works the same in any app: email, chat, documents, code editors.
             {s.settings.voice_commands && ' Say “new line” or “new paragraph” to break the text.'}
           </p>
+        </section>
+      )}
+
+      {active?.cloud && (
+        <section className="block">
+          <h2>What the cloud has cost</h2>
+          <SpendingSummary hasKey={active.installed} />
         </section>
       )}
 

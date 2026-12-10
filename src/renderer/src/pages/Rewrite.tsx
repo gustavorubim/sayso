@@ -48,6 +48,7 @@ export function RewritePage(s: AppState): React.JSX.Element {
       const { persisted } = await window.stt.setRewriteKey(keyInput)
       setKeyInput('')
       setHasKey(true)
+      await s.refreshModels()
       setKeyNote(
         persisted
           ? null
@@ -62,6 +63,7 @@ export function RewritePage(s: AppState): React.JSX.Element {
     await window.stt.setRewriteKey('')
     setHasKey(false)
     setKeyNote(null)
+    await s.refreshModels()
     if (settings.rewrite_enabled) await update({ rewrite_enabled: false })
   }
 
@@ -102,7 +104,7 @@ export function RewritePage(s: AppState): React.JSX.Element {
                   >
                     openrouter.ai/keys
                   </button>
-                  . Rewriting is billed to that account.
+                  . Rewriting and cloud speech models are billed to that account.
                 </span>
               </label>
               <span className="row-control key-entry">
@@ -124,7 +126,9 @@ export function RewritePage(s: AppState): React.JSX.Element {
         </div>
         <p className="quiet fine-print">
           When you use the rewrite shortcut, the transcribed text is sent to OpenRouter and on to the model you choose.
-          Your audio is never sent, and nothing is sent when you use the regular shortcut.
+          Your audio is sent only if you pick a cloud model under Speech models.
+          {s.models.find((m) => m.id === settings.model_id)?.cloud &&
+            ' You have, so every recording goes to OpenRouter.'}
         </p>
       </section>
 

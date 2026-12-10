@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { AppState } from '../App'
 import { Toggle } from '../components'
-import { errorText, timeAgo } from '../format'
+import { errorText, money, timeAgo } from '../format'
 
 export function HistoryPage(s: AppState): React.JSX.Element {
   const [query, setQuery] = useState('')
@@ -81,7 +81,8 @@ export function HistoryPage(s: AppState): React.JSX.Element {
               <div className="history-meta">
                 <time>{timeAgo(h.id)}</time>
                 <span>{(h.duration_ms / 1000).toFixed(1)} s</span>
-                <span>{h.model}</span>
+                <span>{s.models.find((m) => m.id === h.model)?.name ?? h.model}</span>
+                {h.cost !== undefined && <span title="What the cloud charged for it">{money(h.cost)}</span>}
                 {h.rewritten && <span className="tag">Rewritten</span>}
                 <span className="history-actions">
                   <button type="button" className="btn btn-quiet" onClick={() => void copy(h.id, h.text)}>

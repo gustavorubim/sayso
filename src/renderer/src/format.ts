@@ -91,3 +91,40 @@ export function errorText(err: unknown): string {
   // Electron prefixes errors thrown across IPC.
   return raw.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 }
+
+/** US dollars. Amounts under a cent keep enough digits to be more than zero. */
+export function money(dollars: number): string {
+  if (dollars === 0) return '$0.00'
+  if (dollars < 0.01) return `$${dollars.toFixed(4)}`
+  return `$${dollars.toFixed(2)}`
+}
+
+/** Minutes of audio, from seconds. */
+export function minutes(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds)} s`
+  return `${Math.round(seconds / 60).toLocaleString()} min`
+}
+
+export interface Spent {
+  cost: number
+  seconds: number
+}
+
+/** Adds up hourly cloud costs by the local day, week (from Monday) and month containing `now`. */
+export function spentSince(
+  hours: readonly { hour: number; transcribe: number; rewrite: number; seconds: number }[],
+  now: Date = new Date()
+): { today: Spent; week: Spent; month: Spent } {
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const week = new Date(day)
+  week.setDate(day.getDate() - ((day.getDay() + 6) % 7))
+  const month = new Date(now.getFullYear(), now.getMonth(), 1)
+  const total = (from: Date): Spent =>
+    hours
+      .filter((h) => h.hour * 3_600_000 >= from.getTime())
+      .reduce((sum, h) => ({ cost: sum.cost + h.transcribe + h.rewrite, seconds: sum.seconds + h.seconds }), {
+        cost: 0,
+        seconds: 0
+      })
+  return { today: total(day), week: total(week), month: total(month) }
+}

@@ -5,8 +5,10 @@
 Hold a keyboard shortcut, speak, let go — your words are typed wherever the cursor is. Email, chat, documents, code
 editors: any app.
 
-Speech recognition runs entirely on your computer with open models you choose and download from
-[Hugging Face](https://huggingface.co). No account, no subscription, and your audio never leaves the machine.
+Speech recognition runs on your computer with open models you choose and download from
+[Hugging Face](https://huggingface.co). No account, no subscription, and your audio never leaves the machine. If you
+want the most accurate transcription instead, you can pick a cloud model through your own
+[OpenRouter](https://openrouter.ai) key, and Sayso keeps track of what it costs.
 
 Runs on Windows, macOS (Apple silicon) and Linux.
 
@@ -27,6 +29,8 @@ While you speak, a small indicator at the bottom of the screen shows your voice 
   everything arriving at the end.
 - **Choose your model.** Ten speech models in a dropdown; picking one downloads it from Hugging Face with progress,
   cancel and resume. Switch whenever you like.
+- **Cloud models, if you want them.** Seven of the most accurate transcription models on OpenRouter, with your own
+  key, and a running total of what they cost by session, day, week and month.
 - **Rewrite shortcut.** An optional second shortcut that dictates and then has a language model tidy the result —
   typos, false starts, clumsy phrasing — using your own [OpenRouter](https://openrouter.ai) key and any model there.
 - **Computer audio.** An optional third shortcut that writes down what you hear through your speakers or
@@ -63,6 +67,31 @@ While you speak, a small indicator at the bottom of the screen shows your voice 
 
 Models run through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) using 8-bit quantized ONNX exports. Each
 model has its own license; check its model card before commercial use.
+
+### Cloud models
+
+With an OpenRouter key (the one Rewrite uses), you can pick a model that runs in the cloud instead. These are the
+most accurate transcription models on OpenRouter, by word error rate on the
+[Artificial Analysis leaderboard](https://artificialanalysis.ai/speech-to-text/non-streaming):
+
+| Model | Maker | Words wrong | About, per hour of speech |
+| --- | --- | --- | --- |
+| MAI-Transcribe 2.5 | Microsoft | 1.95% | $0.10 |
+| Voxtral Small Transcribe 3 | Mistral | 2.09% | $0.24 |
+| Scribe v2 | ElevenLabs | 2.18% | $0.22 |
+| Voxtral Mini Transcribe 3 | Mistral | 2.22% | $0.21 |
+| Grok STT 2.0 | xAI | 2.29% | $0.10 |
+| Gemini 3.5 Transcribe | Google | 2.60% | $0.30 |
+| GPT Transcribe | OpenAI | 3.31% | $0.27 |
+
+- The recording is sent to OpenRouter, and on to the model's maker, each time you dictate. Nothing else changes:
+  the shortcuts, the dictionary and writing as you speak all work the same.
+- Words from your dictionary are passed along as hints, so names and jargon come out right more often.
+- Every request is billed to your OpenRouter account. Sayso adds up the cost OpenRouter reports for each one and
+  shows it for this session, today, this week and this month, under Speech models and on the Dictate screen. It can
+  also show what the whole account has spent, in every app that uses the key.
+- If the cloud cannot be reached, or the key is refused, a model on this computer writes your words instead, if you
+  have downloaded one, and Sayso tells you why.
 
 ## Performance
 
@@ -110,7 +139,8 @@ OpenRouter to be cleaned up before it is written.
 
 - You bring your own OpenRouter API key. It is stored encrypted by your operating system and is billed to your account.
 - Pick any OpenRouter model and edit the instructions it follows ("use British spelling", "keep it casual").
-- Only the transcribed text is sent, only when you use the rewrite shortcut. Audio is never sent.
+- Only the transcribed text is sent, only when you use the rewrite shortcut. Audio is sent only if you also pick a
+  cloud speech model.
 - If the rewrite fails, your words are written as spoken, so nothing is lost.
 
 ![The Rewrite screen: API key, shortcut, model and instructions](docs/images/rewrite.png)
@@ -132,10 +162,11 @@ keys held down for hold-to-talk would turn that typing into other shortcuts.
 
 ## Privacy and security
 
-- **Audio stays on your computer.** It is held in memory for the length of a dictation and never written to disk
-  or sent anywhere.
-- **The network is used for three things only:** downloading models from Hugging Face, checking GitHub for
-  updates, and — only if you turn on the rewrite shortcut — sending the transcribed text to OpenRouter.
+- **Audio stays on your computer** unless you pick a cloud speech model. It is held in memory for the length of a
+  dictation and never written to disk. With a cloud model, each recording is sent to OpenRouter to be transcribed.
+- **The network is used for four things only:** downloading models from Hugging Face, checking GitHub for
+  updates, and, only if you choose to, sending the transcribed text to OpenRouter for a rewrite or the recording
+  to OpenRouter for a cloud model.
 - **Downloads are verified.** Every model file is pinned to an exact revision and checked against a SHA-256
   checksum before it is used.
 - **Your OpenRouter key is encrypted** by the operating system's credential store. The interface can set or remove

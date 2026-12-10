@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import type { ModelInfo } from '../../../shared/types'
 import type { AppState } from '../App'
 import { Field } from '../components'
-import { bytes, errorText, languageName } from '../format'
+import { bytes, errorText, languageName, money } from '../format'
+import { SpendingSummary } from '../spending'
 
 export function ModelsPage(s: AppState): React.JSX.Element {
   // A model picked in the dropdown before it is downloaded: it becomes active once it arrives.
@@ -30,9 +31,17 @@ export function ModelsPage(s: AppState): React.JSX.Element {
     }
   }
 
+  const local = s.models.filter((m) => !m.cloud)
+  const cloud = s.models.filter((m) => m.cloud)
+  const hasKey = cloud.some((m) => m.installed)
+
   const choose = async (id: string): Promise<void> => {
     const model = s.models.find((m) => m.id === id)
     if (!model) return
+    if (model.cloud && !model.installed) {
+      s.notify('Add your OpenRouter API key under Rewrite to use cloud models.')
+      return
+    }
     if (model.installed) {
       setPending(null)
       await update({ model_id: id })
@@ -64,8 +73,8 @@ export function ModelsPage(s: AppState): React.JSX.Element {
       <header className="page-head">
         <h1>Speech models</h1>
         <p>
-          Models are downloaded from Hugging Face once, then run on this computer. Pick one below; you can switch at any
-          time.
+          Models on this computer are downloaded from Hugging Face once and work offline. Cloud models are more accurate
+          and run through OpenRouter, with the key you added under Rewrite. You can switch at any time.
         </p>
       </header>
 
@@ -73,14 +82,32 @@ export function ModelsPage(s: AppState): React.JSX.Element {
         <Field label="Model in use" hint="Choosing a model you don't have yet downloads it first.">
           <select value={selected} onChange={(e) => void choose(e.target.value)} aria-label="Model in use">
             {!selected && <option value="">Choose a model…</option>}
-            {s.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-                {m.installed ? '' : ` — download ${bytes(m.size_bytes)}`}
-              </option>
-            ))}
+            <optgroup label="On this computer">
+              {local.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                  {m.installed ? '' : ` — download ${bytes(m.size_bytes)}`}
+                </option>
+              ))}
+            </optgroup>
+            {cloud.length > 0 && (
+              <optgroup label="In the cloud, through OpenRouter">
+                {cloud.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.maker}){m.installed ? '' : ' — needs an OpenRouter key'}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </Field>
+        {active?.cloud && (
+          <p className="quiet">
+            Your recordings are sent to OpenRouter and on to {active.maker} to be written down, and each one is billed
+            to your OpenRouter account. If the cloud cannot be reached, a model on this computer takes over, if you have
+            downloaded one.
+          </p>
+        )}
         {active && languages.length > 1 && (
           <Field
             label="Spoken language"
@@ -108,9 +135,9 @@ export function ModelsPage(s: AppState): React.JSX.Element {
       </section>
 
       <section className="block">
-        <h2>All models</h2>
+        <h2>On this computer</h2>
         <ul className="models">
-          {s.models.map((m) => {
+          {local.map((m) => {
             const p = s.progress[m.id]
             const busy = m.downloading || Boolean(p)
             const pct = p && p.total > 0 ? Math.min(100, (p.downloaded / p.total) * 100) : 0
@@ -176,6 +203,65 @@ export function ModelsPage(s: AppState): React.JSX.Element {
             )
           })}
         </ul>
+      </section>
+      <section className="block">
+        <h2>In the cloud</h2>
+        <p className="quiet">
+          The most accurate models on OpenRouter, best first, by their word error rate on the Artificial Analysis
+          speech-to-text leaderboard. Prices are per hour of speech; what each recording actually cost is counted below.
+        </p>
+        <ul className="models">
+          {cloud.map((m) => {
+            const isActive = m.id === s.settings.model_id && m.installed
+            return (
+              <li key={m.id} className={isActive ? 'model is-active' : 'model'}>
+                <div className="model-main">
+                  <h3>
+                    {m.name}
+                    {isActive && <span className="tag tag-on">In use</span>}
+                    {m.recommended && !isActive && <span className="tag">Most accurate</span>}
+                  </h3>
+                  <p>{m.description}</p>
+                  <p className="model-meta">
+                    <span>{m.maker}</span>
+                    {m.error_rate !== null && <span>{m.error_rate.toFixed(2)}% of words wrong</span>}
+                    {m.dollars_per_hour !== null && <span>About {money(m.dollars_per_hour)} an hour</span>}
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => window.stt.openExternal(`https://openrouter.ai/${m.source}`)}
+                    >
+                      {m.source} on OpenRouter
+                    </button>
+                  </p>
+                </div>
+                <div className="model-actions">
+                  {!m.installed ? (
+                    <button type="button" className="btn" onClick={() => s.go('rewrite')}>
+                      Add key
+                    </button>
+                  ) : (
+                    !isActive && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        aria-label={`Use ${m.name}`}
+                        onClick={() => void choose(m.id)}
+                      >
+                        Use
+                      </button>
+                    )
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      </section>
+
+      <section className="block">
+        <h2>What the cloud has cost</h2>
+        <SpendingSummary hasKey={hasKey} />
       </section>
     </div>
   )

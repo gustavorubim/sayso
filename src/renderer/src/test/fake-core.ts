@@ -1,7 +1,16 @@
 // A stand-in for the engine, for interface tests. It keeps settings, models and history in
 // memory, answers the same requests the real core does, and records every call so a test can
 // assert on what the interface asked for.
-import type { CoreEvents, HistoryItem, ModelInfo, Settings, SttApi, UpdateState } from '../../../shared/types'
+import type {
+  AccountUsage,
+  CoreEvents,
+  HistoryItem,
+  ModelInfo,
+  Settings,
+  Spending,
+  SttApi,
+  UpdateState
+} from '../../../shared/types'
 
 export const DEFAULT_SETTINGS: Settings = {
   shortcut: 'Ctrl+Shift+Space',
@@ -44,8 +53,35 @@ export function model(id: string, name: string, extra: Partial<ModelInfo> = {}):
     recommended: false,
     installed: false,
     downloading: false,
+    cloud: false,
+    maker: null,
+    error_rate: null,
+    dollars_per_hour: null,
     ...extra
   }
+}
+
+/** A cloud model, usable when `installed` (there is a key). */
+export function cloudModel(id: string, name: string, extra: Partial<ModelInfo> = {}): ModelInfo {
+  return model(id, name, {
+    family: 'Maker',
+    repo: '',
+    source: id,
+    languages: 'Many languages, detected automatically',
+    language_choices: ['en', 'pt'],
+    auto_language: true,
+    size_bytes: 0,
+    cloud: true,
+    maker: 'Maker',
+    error_rate: 2.1,
+    dollars_per_hour: 0.24,
+    ...extra
+  })
+}
+
+export const NO_SPENDING: Spending = {
+  session: { hour: 0, transcribe: 0, rewrite: 0, seconds: 0, requests: 0 },
+  hours: []
 }
 
 export interface Call {
@@ -60,6 +96,9 @@ export interface FakeCore {
   models: ModelInfo[]
   history: HistoryItem[]
   hasKey: boolean
+  spending: Spending
+  /** What `get_account_usage` answers, or the error it fails with. */
+  account: AccountUsage | string
   update: UpdateState
   /** Makes the next `save_settings` fail with this message. */
   failNextSave: string | null
@@ -77,6 +116,7 @@ export interface Initial {
   models?: readonly ModelInfo[]
   history?: readonly HistoryItem[]
   hasKey?: boolean
+  spending?: Spending
 }
 
 export function fakeCore(initial: Initial = {}): FakeCore {
@@ -84,14 +124,17 @@ export function fakeCore(initial: Initial = {}): FakeCore {
   const core: FakeCore = {
     calls: [],
     settings: { ...DEFAULT_SETTINGS, ...initial.settings },
+    // As in the engine, a cloud model is usable exactly when there is a key.
     models: initial.models
-      ? [...initial.models]
+      ? initial.models.map((m) => (m.cloud ? { ...m, installed: initial.hasKey ?? false } : m))
       : [
           model('fast', 'Fast Model', { recommended: true }),
           model('big', 'Big Model', { size_bytes: 1_040_000_000, language_choices: ['en', 'pt'], auto_language: true })
         ],
     history: initial.history ? [...initial.history] : [],
     hasKey: initial.hasKey ?? false,
+    spending: initial.spending ?? NO_SPENDING,
+    account: { daily: 0.5, weekly: 1.25, monthly: 3, total: 10, limit_remaining: null },
     update: { state: 'none' },
     failNextSave: null,
     opened: [],
@@ -149,6 +192,11 @@ export function fakeCore(initial: Initial = {}): FakeCore {
             return ['anthropic/claude-haiku-5.5', 'openai/gpt-6-luna']
           case 'rewrite_text':
             return 'A tidied sentence.'
+          case 'get_spending':
+            return core.spending
+          case 'get_account_usage':
+            if (typeof core.account === 'string') throw new Error(core.account)
+            return core.account
           default:
             return null
         }
@@ -168,6 +216,7 @@ export function fakeCore(initial: Initial = {}): FakeCore {
       setRewriteKey: async (key: string) => {
         core.calls.push({ method: 'setRewriteKey', params: key })
         core.hasKey = key.trim().length > 0
+        core.models = core.models.map((m) => (m.cloud ? { ...m, installed: core.hasKey } : m))
         return { persisted: true }
       },
       openExternal: (url: string) => {
