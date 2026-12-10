@@ -78,17 +78,17 @@ jobs:
         include:
           - name: Windows x64
             os: windows-latest
-            engine: sherpa-onnx-v2.0.1-win-x64-static-MT-Release-lib.tar.bz2
-            engine_sha256: 23e7b986b197eda0bbc47ff3d7d5c87afd6ef2b9077214ba26b0f1ec52ef0e66
+            engine: sherpa-onnx-v2.0.3-win-x64-static-MT-Release-lib.tar.bz2
+            engine_sha256: 2dfaeacf899e8d21584caab54a55933b481b5dccbb3615e92daecc6f0618e781
           # Apple silicon only. Intel Macs are not supported.
           - name: macOS Apple silicon
             os: macos-latest
-            engine: sherpa-onnx-v2.0.1-osx-arm64-static-lib.tar.bz2
-            engine_sha256: d7a9b14f337958e7373c8c650f046df33d210bbaff2f33cb8322dda663ee5e1c
+            engine: sherpa-onnx-v2.0.3-osx-arm64-static-lib.tar.bz2
+            engine_sha256: c86468ad8f79b679550f0865cc1a67747f58b8cc8780623ed7d8367fd4b541a3
           - name: Linux x64
             os: ubuntu-22.04
-            engine: sherpa-onnx-v2.0.1-linux-x64-static-lib.tar.bz2
-            engine_sha256: 55cfadf65ba50d0afc1a802b7a337942819e51c94a5b5a384def1978f7c70871
+            engine: sherpa-onnx-v2.0.3-linux-x64-static-lib.tar.bz2
+            engine_sha256: f927e695d29b8c7ea3fda97eed215204b210fd57f9faf990a93377bac098ad57
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -99,14 +99,15 @@ jobs:
 
       # The speech engine is a prebuilt native library that gets linked into the app. Fetch
       # it here and check it against a known checksum, so a replaced upstream file cannot end
-      # up in an installer. Update `engine` and `engine_sha256` when bumping sherpa-onnx.
+      # up in an installer. Update `engine` and `engine_sha256` when bumping sherpa-onnx; CI fails
+      # until they match the version in core/Cargo.lock.
       - name: Fetch and verify the speech engine
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/engine"
           curl --fail --location --silent --show-error \
             --output "$RUNNER_TEMP/engine/${{ matrix.engine }}" \
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.1/${{ matrix.engine }}"
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/${{ matrix.engine }}"
           actual=$(openssl dgst -sha256 "$RUNNER_TEMP/engine/${{ matrix.engine }}" | awk '{print $NF}')
           if [ "$actual" != "${{ matrix.engine_sha256 }}" ]; then
             echo "Checksum mismatch for ${{ matrix.engine }}: got $actual"

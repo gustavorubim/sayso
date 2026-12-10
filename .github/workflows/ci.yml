@@ -51,6 +51,17 @@ jobs:
         run: npm run typecheck
       - name: Tests
         run: npm run test
+      # Releases link a prebuilt copy of the speech engine pinned in release.yml. CI builds
+      # download their own, so without this a sherpa-onnx update would only break at release.
+      - name: Release workflow pins the speech engine in Cargo.lock
+        run: |
+          locked=$(grep -A1 '^name = "sherpa-onnx-sys"$' core/Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          pinned=$(grep -o 'sherpa-onnx-v[0-9.]*-' .github/workflows/release.yml | sort -u)
+          echo "Cargo.lock: $locked; release.yml: $pinned"
+          if [ "$pinned" != "sherpa-onnx-v$locked-" ] || ! grep -q "releases/download/v$locked/" .github/workflows/release.yml; then
+            echo "::error file=.github/workflows/release.yml::Update the engine archives and checksums in release.yml to sherpa-onnx $locked."
+            exit 1
+          fi
 
   core:
     name: Core (${{ matrix.os }})
