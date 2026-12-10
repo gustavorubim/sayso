@@ -43,6 +43,7 @@ class Engine {
     this.waiting = new Map() // id -> resolve
     this.nextId = 1
     this.stderr = ''
+    this.killed = false
     this.exited = new Promise((done) => this.child.on('exit', (code, signal) => done({ code, signal })))
     this.child.stdin.on('error', () => {}) // writing to a killed engine is expected here
     this.child.stderr.on('data', (d) => (this.stderr = (this.stderr + d).slice(-4000)))
@@ -51,6 +52,8 @@ class Engine {
       try {
         message = JSON.parse(line)
       } catch {
+        // Killed in the middle of writing a line, the engine leaves half of it behind.
+        if (this.killed) return
         throw new Error(`The engine wrote a line that is not JSON: ${line.slice(0, 200)}`)
       }
       if (typeof message.id !== 'number') return // an event, or the answer to a junk request
@@ -92,6 +95,7 @@ class Engine {
   }
 
   kill() {
+    this.killed = true
     this.child.kill('SIGKILL')
     return this.exited
   }

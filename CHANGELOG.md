@@ -3,7 +3,7 @@
 Notable changes to Sayso. The format follows [Keep a Changelog](https://keepachangelog.com), and versions
 follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.6.0
 
 ### Added
 
@@ -14,6 +14,11 @@ follow [Semantic Versioning](https://semver.org).
 - A tracker of what the cloud has cost since Sayso started, today, this week and this month, from the cost OpenRouter
   reports with every request, plus what the whole OpenRouter account has spent. History shows the cost of each
   dictation
+
+### Fixed
+
+- Updated `serde_json`, which the speech engine uses to read every request and reply, to fix two known
+  vulnerabilities (RUSTSEC-2026-0649 and RUSTSEC-2026-0650)
 
 ## 0.5.0
 
