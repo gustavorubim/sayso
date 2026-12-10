@@ -9,6 +9,11 @@ updates:
     groups:
       npm-minor:
         update-types: [minor, patch]
+    ignore:
+      # The main process runs on the Node.js inside Electron, so these types follow Electron's
+      # Node version, not the newest one. Raise them together with an Electron upgrade.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
 
   - package-ecosystem: cargo
     directory: /core
