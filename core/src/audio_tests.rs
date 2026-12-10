@@ -489,3 +489,30 @@ fn side_by_side(recordings: &[Recording], transcripts: &[String]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// Picks a cloud model with a key OpenRouter refuses. Nothing is charged; it only needs a
+/// network connection, so that the refusal comes from OpenRouter itself.
+#[test]
+#[ignore = "needs speech models and a network connection; see the top of core/src/audio_tests.rs"]
+fn a_cloud_model_that_fails_hands_over_to_a_model_on_this_computer() {
+    crate::rpc::set_quiet(true);
+    let (tx, _rx) = mpsc::channel();
+    let app = App::new(data_dir(), tx);
+    {
+        let mut settings = app.settings.lock().unwrap();
+        settings.model_id = Some(crate::cloud::CATALOG[0].id.to_string());
+        settings.language = "en".into();
+        settings.replacements.clear();
+    }
+    app.set_api_key(Some("sk-or-v1-not-a-real-key".into()));
+    let clip = &recordings("clips")[1];
+    let transcript = app.transcribe(&clip.samples).expect("written by the local model");
+    let warning = transcript.warning.expect("a reason for the hand-over");
+    eprintln!("{warning}\n{}", transcript.text);
+    assert!(warning.contains("on this computer with"), "{warning}");
+    assert!(warning.contains("OpenRouter"), "{warning}");
+    let rate = error_rate([(clip.text.as_str(), transcript.text.as_str())]);
+    assert!(rate <= 25.0, "{rate:.0}% word errors: {}", transcript.text);
+    assert_eq!(transcript.cost, 0.0);
+    assert_eq!(app.spending().session.requests, 0);
+}

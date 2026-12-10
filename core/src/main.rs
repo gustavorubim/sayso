@@ -9,6 +9,7 @@ mod audio;
 #[cfg(test)]
 mod audio_tests;
 mod bench;
+mod cloud;
 mod download;
 mod engine;
 mod history;
@@ -23,6 +24,7 @@ mod rpc;
 #[cfg(test)]
 mod rpc_tests;
 mod settings;
+mod spending;
 #[cfg(test)]
 mod stress_tests;
 #[cfg(test)]

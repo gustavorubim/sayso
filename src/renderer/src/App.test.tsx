@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Settings } from '../../shared/types'
 import { App } from './App'
 import { PageBoundary } from './components'
-import { type FakeCore, type Initial, fakeCore, finishDownload, model } from './test/fake-core'
+import { type FakeCore, type Initial, cloudModel, fakeCore, finishDownload, model } from './test/fake-core'
 
 afterEach(cleanup)
 
@@ -199,6 +199,115 @@ describe('speech models', () => {
     expect(screen.getByText('Good first choice')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'source/fast on Hugging Face' }))
     expect(core.opened).toEqual(['https://huggingface.co/source/fast'])
+  })
+})
+
+describe('cloud models', () => {
+  const models = [
+    model('fast', 'Fast Model', { installed: true, recommended: true }),
+    cloudModel('maker/best', 'Best Cloud', {
+      recommended: true,
+      maker: 'Acme',
+      error_rate: 1.95,
+      dollars_per_hour: 0.1
+    }),
+    cloudModel('maker/other', 'Other Cloud')
+  ]
+  const hour = Math.floor(Date.now() / 3_600_000)
+  const spending = {
+    session: { hour: 0, transcribe: 0.02, rewrite: 0.004, seconds: 150, requests: 4 },
+    hours: [
+      { hour: hour - 24 * 60, transcribe: 9, rewrite: 0, seconds: 6000, requests: 50 },
+      { hour, transcribe: 0.25, rewrite: 0.05, seconds: 1200, requests: 30 }
+    ]
+  }
+
+  it('lists the cloud models with their accuracy and price, and asks for a key first', async () => {
+    const core = await start({
+      settings: { model_id: 'fast' },
+      models: models.map((m) => ({ ...m, installed: !m.cloud }))
+    })
+    await open('Speech models')
+    expect(screen.getByRole('heading', { name: 'In the cloud' })).toBeTruthy()
+    expect(screen.getByText('1.95% of words wrong')).toBeTruthy()
+    expect(screen.getByText('About $0.10 an hour')).toBeTruthy()
+    expect(screen.getByText('Most accurate')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Model in use'), { target: { value: 'maker/best' } })
+    expect(await screen.findByText(/Add your OpenRouter API key under Rewrite/)).toBeTruthy()
+    expect(core.callsTo('save_settings')).toEqual([])
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add key' })[0])
+    expect(await screen.findByRole('heading', { level: 1, name: 'Rewrite' })).toBeTruthy()
+  })
+
+  it('becomes usable once a key is saved, and says where the audio goes', async () => {
+    const core = await start({
+      settings: { model_id: 'fast' },
+      models: models.map((m) => ({ ...m, installed: !m.cloud }))
+    })
+    expect(screen.getByText('Your audio never leaves this computer.')).toBeTruthy()
+    await open('Rewrite')
+    fireEvent.change(screen.getByPlaceholderText('sk-or-…'), { target: { value: 'sk-or-test' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }))
+    await screen.findByRole('button', { name: 'Remove key' })
+
+    await open('Speech models')
+    fireEvent.click(await screen.findByRole('button', { name: 'Use Best Cloud' }))
+    await waitFor(() => expect(lastSave(core)?.model_id).toBe('maker/best'))
+    expect(await screen.findByText(/sent to OpenRouter and on to Acme/)).toBeTruthy()
+    expect(screen.getByText('Your audio is sent to OpenRouter to be written down.')).toBeTruthy()
+  })
+
+  it('adds up what the cloud cost by session, day, week and month', async () => {
+    await start({ settings: { model_id: 'maker/best' }, models, hasKey: true, spending })
+    expect(screen.getByText('Ready with Best Cloud.')).toBeTruthy()
+    const totals = within(await screen.findByLabelText('Cloud spending'))
+    expect(totals.getByText('$0.02')).toBeTruthy() // since Sayso started: 0.02 + 0.004
+    expect(totals.getByText('3 min of speech')).toBeTruthy()
+    // Today, and (with a two-month-old hour left out) this week and this month.
+    expect(totals.getAllByText('$0.30')).toHaveLength(3)
+    expect(totals.getAllByText('20 min of speech')).toHaveLength(3)
+  })
+
+  it('updates the totals when the engine reports a new cost', async () => {
+    const core = await start({ settings: { model_id: 'maker/best' }, models, hasKey: true })
+    const totals = within(await screen.findByLabelText('Cloud spending'))
+    expect(totals.getAllByText('$0.00')).toHaveLength(4)
+    core.spending = spending
+    act(() => core.emit('spending-changed', null))
+    expect(await totals.findByText('$0.02')).toBeTruthy()
+  })
+
+  it('reads what the whole OpenRouter account has spent, or says why it could not', async () => {
+    const core = await start({ settings: { model_id: 'maker/best' }, models, hasKey: true })
+    fireEvent.click(await screen.findByRole('button', { name: 'Check' }))
+    expect(await screen.findByText(/Today \$0.50, this week \$1.25, this month \$3.00/)).toBeTruthy()
+    core.account = 'OpenRouter rejected the API key.'
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(await screen.findByText('OpenRouter rejected the API key.')).toBeTruthy()
+  })
+
+  it('shows what each dictation cost in the history', async () => {
+    await start({
+      settings: { model_id: 'maker/best' },
+      models,
+      hasKey: true,
+      history: [
+        {
+          id: Date.now(),
+          text: 'From the cloud.',
+          model: 'maker/best',
+          duration_ms: 3000,
+          words: 3,
+          rewritten: false,
+          cost: 0.0003
+        }
+      ]
+    })
+    await open('History')
+    expect(screen.getByText('$0.0003')).toBeTruthy()
+    expect(screen.getByText('Best Cloud')).toBeTruthy()
   })
 })
 

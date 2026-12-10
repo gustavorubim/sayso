@@ -19,7 +19,58 @@ fn item(id: u64, text: &str) -> HistoryItem {
         duration_ms: 1500,
         words: text.split_whitespace().count(),
         rewritten: false,
+        cost: None,
     }
+}
+
+#[test]
+fn cloud_models_are_listed_and_usable_once_there_is_a_key() {
+    let (app, _dir) = app();
+    let cloud = |app: &std::sync::Arc<crate::app::App>| -> Vec<Value> {
+        dispatch(app, "list_models", Value::Null)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["cloud"] == true)
+            .cloned()
+            .collect()
+    };
+    let before = cloud(&app);
+    assert!(!before.is_empty());
+    assert!(before
+        .iter()
+        .all(|m| m["installed"] == false && m["dollars_per_hour"].as_f64().unwrap() > 0.0));
+    dispatch(&app, "set_api_key", json!({"key": "sk-test"})).unwrap();
+    assert!(cloud(&app).iter().all(|m| m["installed"] == true));
+}
+
+#[test]
+fn spending_starts_at_nothing() {
+    let (app, _dir) = app();
+    let spent = dispatch(&app, "get_spending", Value::Null).unwrap();
+    assert_eq!(spent["hours"], json!([]));
+    assert_eq!(spent["session"]["transcribe"], 0.0);
+    assert_eq!(spent["session"]["requests"], 0);
+}
+
+#[test]
+fn the_account_cannot_be_read_without_a_key() {
+    let (app, _dir) = app();
+    let error = dispatch(&app, "get_account_usage", Value::Null).unwrap_err();
+    assert!(error.contains("API key"), "{error}");
+}
+
+#[test]
+fn a_cloud_model_without_a_key_says_what_to_do_and_nothing_is_charged() {
+    let (app, _dir) = app();
+    let mut settings = app.settings.lock().unwrap().clone();
+    settings.model_id = Some(crate::cloud::CATALOG[0].id.into());
+    app.save_settings(settings).unwrap();
+    // With no model on this computer to fall back on, the reason comes through.
+    let error = app.transcribe_samples(&[0.1; 16_000]).unwrap_err();
+    assert!(error.contains("OpenRouter API key"), "{error}");
+    assert_eq!(app.spending().session.requests, 0);
 }
 
 #[test]
@@ -147,9 +198,11 @@ fn status_starts_idle() {
 #[test]
 fn the_model_list_matches_the_catalog_and_nothing_is_installed() {
     let (app, _) = app();
-    let list = dispatch(&app, "list_models", Value::Null).unwrap();
-    let list = list.as_array().unwrap();
+    let all = dispatch(&app, "list_models", Value::Null).unwrap();
+    let (cloud, list): (Vec<&Value>, Vec<&Value>) = all.as_array().unwrap().iter().partition(|m| m["cloud"] == true);
     assert_eq!(list.len(), crate::models::CATALOG.len());
+    assert_eq!(cloud.len(), crate::cloud::CATALOG.len());
+    assert_eq!(cloud.iter().filter(|m| m["recommended"] == json!(true)).count(), 1);
     assert!(list
         .iter()
         .all(|m| m["installed"] == json!(false) && m["downloading"] == json!(false)));

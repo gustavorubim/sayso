@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { bytes, errorText, languageName, shortcutFromEvent, shortcutKeys, timeAgo } from './format'
+import {
+  bytes,
+  errorText,
+  languageName,
+  minutes,
+  money,
+  shortcutFromEvent,
+  shortcutKeys,
+  spentSince,
+  timeAgo
+} from './format'
 
 /** The parts of a keydown event that `shortcutFromEvent` reads. */
 function key(code: string, modifiers: Partial<Record<'ctrl' | 'alt' | 'shift' | 'meta', boolean>> = {}): KeyboardEvent {
@@ -81,5 +91,54 @@ describe('errorText', () => {
   it('passes other errors through', () => {
     expect(errorText(new Error('plain'))).toBe('plain')
     expect(errorText('text')).toBe('text')
+  })
+})
+
+describe('money', () => {
+  it('keeps amounts under a cent visible', () => {
+    expect(money(0)).toBe('$0.00')
+    expect(money(0.00031)).toBe('$0.0003')
+    expect(money(0.3)).toBe('$0.30')
+    expect(money(12.345)).toBe('$12.35')
+  })
+
+  it('shows speech in seconds, then minutes', () => {
+    expect(minutes(42)).toBe('42 s')
+    expect(minutes(150)).toBe('3 min')
+  })
+})
+
+describe('spentSince', () => {
+  const at = (
+    d: Date,
+    cost: number,
+    seconds = 60
+  ): { hour: number; transcribe: number; rewrite: number; seconds: number } => ({
+    hour: Math.floor(d.getTime() / 3_600_000),
+    transcribe: cost,
+    rewrite: cost / 10,
+    seconds
+  })
+
+  it('counts the local day, the week from Monday and the month', () => {
+    // Wednesday 16 December 2026, mid-afternoon local time.
+    const now = new Date(2026, 11, 16, 15, 30)
+    const hours = [
+      at(new Date(2026, 10, 30, 12), 100), // last month
+      at(new Date(2026, 11, 13, 23), 10), // the Sunday before: this month, last week
+      at(new Date(2026, 11, 14, 0, 30), 1), // Monday: this week
+      at(new Date(2026, 11, 16, 9), 0.5) // today
+    ]
+    const { today, week, month } = spentSince(hours, now)
+    expect(today.cost).toBeCloseTo(0.55)
+    expect(week.cost).toBeCloseTo(1.65)
+    expect(month.cost).toBeCloseTo(12.65)
+    expect(month.seconds).toBe(180)
+  })
+
+  it('treats a Sunday as the end of the week, not the start', () => {
+    const sunday = new Date(2026, 11, 20, 10)
+    const { week } = spentSince([at(new Date(2026, 11, 14, 8), 2)], sunday)
+    expect(week.cost).toBeCloseTo(2.2)
   })
 })

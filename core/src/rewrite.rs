@@ -1,7 +1,7 @@
 //! Optional clean-up of a transcript by a language model, through OpenRouter.
 //!
-//! This is the only place where dictated text leaves the computer, and only when the user
-//! has added an API key and used the rewrite shortcut. Audio is never sent.
+//! Dictated text is sent only when the user has added an API key and used the rewrite
+//! shortcut. Audio is never sent from here; see `cloud.rs` for the cloud speech models.
 
 use std::time::Duration;
 
@@ -88,13 +88,21 @@ fn describe_status(code: u16, body: &Value, model: &str) -> String {
     }
 }
 
-pub fn rewrite(key: &str, model: &str, instructions: &str, text: &str) -> Result<String, String> {
+/// What a rewrite cost, in US dollars, as OpenRouter reported it.
+fn cost(response: &Value) -> f64 {
+    response["usage"]["cost"].as_f64().unwrap_or(0.0)
+}
+
+/// Rewrites `text`. Also returns what the request cost, in US dollars.
+pub fn rewrite(key: &str, model: &str, instructions: &str, text: &str) -> Result<(String, f64), String> {
     let body = json!({
         "model": model,
         "messages": [
             { "role": "system", "content": system_prompt(instructions) },
             { "role": "user", "content": format!("<dictation>\n{}\n</dictation>", text.trim()) },
         ],
+        // Asks for the cost of the request in the reply.
+        "usage": { "include": true },
     });
     let response = agent(45)
         .post(CHAT_URL)
@@ -118,7 +126,7 @@ pub fn rewrite(key: &str, model: &str, instructions: &str, text: &str) -> Result
                 .body_mut()
                 .read_json()
                 .map_err(|e| format!("Could not read OpenRouter's reply: {e}"))?;
-            sanitize(&extract(&value)?, text)
+            Ok((sanitize(&extract(&value)?, text)?, cost(&value)))
         }
         Err(e) => Err(format!("Could not reach OpenRouter. Check your connection. ({e})")),
     }
@@ -151,6 +159,12 @@ pub fn list_models() -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cost_is_read_from_the_reply() {
+        assert_eq!(cost(&json!({"usage": {"cost": 0.00042}})), 0.00042);
+        assert_eq!(cost(&json!({"choices": []})), 0.0);
+    }
 
     #[test]
     fn extracts_reply_and_strips_tags() {

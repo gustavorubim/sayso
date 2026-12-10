@@ -86,7 +86,13 @@ pub(crate) fn dispatch(app: &Arc<App>, method: &str, params: Value) -> Result<Va
             to_value(app.settings.lock().unwrap().clone())
         }
         "get_status" => to_value(app.status()),
-        "list_models" => to_value(models::list(&app.models_dir(), &app.downloading())),
+        "list_models" => {
+            let mut list = models::list(&app.models_dir(), &app.downloading());
+            list.extend(models::cloud_list(app.has_api_key()));
+            to_value(list)
+        }
+        "get_spending" => to_value(app.spending()),
+        "get_account_usage" => to_value(app.account_usage()?),
         "download_model" => {
             download::start(app.clone(), &str_param(&params, "id")?)?;
             Ok(Value::Null)

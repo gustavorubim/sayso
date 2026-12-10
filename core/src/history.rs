@@ -15,6 +15,10 @@ pub struct HistoryItem {
     /// Whether the text was rewritten by a language model after transcription.
     #[serde(default)]
     pub rewritten: bool,
+    /// What the cloud charged for it, in US dollars. Absent when it was transcribed and
+    /// rewritten on this computer only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
 }
 
 pub fn load(path: &Path) -> Vec<HistoryItem> {
@@ -51,6 +55,7 @@ mod tests {
             duration_ms: 2000,
             words: 2,
             rewritten: id.is_multiple_of(2),
+            cost: (id == 3).then_some(0.0012),
         }
     }
 
@@ -64,6 +69,8 @@ mod tests {
         assert_eq!(loaded.len(), 5);
         assert_eq!(loaded[4].text, "dictation 5");
         assert!(loaded[1].rewritten && !loaded[0].rewritten);
+        assert_eq!(loaded[2].cost, Some(0.0012));
+        assert_eq!(loaded[0].cost, None);
     }
 
     #[test]

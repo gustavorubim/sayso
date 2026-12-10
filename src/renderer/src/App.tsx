@@ -251,7 +251,11 @@ export function App(): React.JSX.Element {
         </ul>
         <UpdateNotice update={appUpdate} />
         <div className="nav-foot">
-          <p>Your audio never leaves this computer.</p>
+          <p>
+            {models.find((m) => m.id === settings.model_id)?.cloud
+              ? 'Your audio is sent to OpenRouter to be written down.'
+              : 'Your audio never leaves this computer.'}
+          </p>
           {version && <p>Version {version}</p>}
           <UpdateCheck onResult={setAppUpdate} />
         </div>

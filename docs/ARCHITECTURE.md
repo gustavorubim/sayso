@@ -29,7 +29,10 @@ event loop, and a crash in native code cannot take the interface down with it. E
 1. `hotkey.rs` receives press/release on the main thread and calls `App::on_hotkey`.
 2. `audio.rs` opens the microphone on its own thread and emits a `level` event every 50 ms.
 3. On release, the recording is mixed to mono, resampled to 16 kHz, and handed to a worker thread.
-4. `engine.rs` runs the model. Audio longer than 25 s is first split at pauses with Silero VAD.
+4. `engine.rs` runs the model. Audio longer than 25 s is first split at pauses with Silero VAD. When a cloud model
+   is chosen, `cloud.rs` sends the audio to OpenRouter as WAV instead (in pieces of at most two minutes, cut where it
+   is quietest), and `spending.rs` records the cost the reply reports. If that fails, the best downloaded local
+   model runs instead and the reason is shown after the text is written.
 5. `textproc.rs` applies filler removal, spoken line breaks, and dictionary replacements.
 6. `paste.rs` puts the text on the clipboard, sends the paste keystroke, and restores the clipboard.
 
@@ -75,6 +78,7 @@ Everything lives in Electron's per-user data folder (`%APPDATA%/sayso`,
 | --- | --- |
 | `settings.json` | All settings, including dictionary replacements |
 | `history.json` | The last 300 dictations |
+| `spending.json` | What cloud models and rewriting cost, per hour, for about a year |
 | `models/<id>/` | Downloaded model files |
 | `models/_vad/` | The shared voice-activity model |
 | `openrouter.key` | The OpenRouter API key, encrypted by the operating system's credential store |
@@ -89,8 +93,10 @@ Everything lives in Electron's per-user data folder (`%APPDATA%/sayso`,
 - Model files are pinned to a repository revision and verified against SHA-256 checksums in `core/src/models.rs`.
 - A rewrite reply is treated as untrusted: see `sanitize` in `core/src/rewrite.rs`.
 - External links open in the system browser and only for `huggingface.co`, `github.com` and `openrouter.ai`.
-- Network access is limited to model downloads from Hugging Face, update checks against GitHub Releases, and —
-  only when the rewrite shortcut is used — a request to OpenRouter carrying the transcribed text.
+- Network access is limited to model downloads from Hugging Face, update checks against GitHub Releases, and
+  requests to OpenRouter: the transcribed text when the rewrite shortcut is used, and the recording when a cloud
+  speech model is chosen.
 - The OpenRouter key is encrypted with Electron's `safeStorage`. The interface can set or remove it but cannot
   read it back; the core receives it at start-up and keeps it in memory only.
-- Audio is held in memory only for the length of a dictation and is never written to disk.
+- Audio is held in memory only for the length of a dictation and is never written to disk. It leaves the computer
+  only when the user has chosen a cloud model.

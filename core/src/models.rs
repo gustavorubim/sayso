@@ -377,8 +377,16 @@ pub struct ModelInfo {
     pub auto_language: bool,
     pub size_bytes: u64,
     pub recommended: bool,
+    /// For a cloud model: whether an OpenRouter key is there to use it with.
     pub installed: bool,
     pub downloading: bool,
+    /// Runs in the cloud, through OpenRouter, instead of on this computer.
+    pub cloud: bool,
+    /// Cloud models only: who made it, its word error rate in percent, and roughly what an
+    /// hour of speech costs in US dollars.
+    pub maker: Option<&'static str>,
+    pub error_rate: Option<f64>,
+    pub dollars_per_hour: Option<f64>,
 }
 
 pub fn list(models_dir: &Path, downloading: &HashSet<String>) -> Vec<ModelInfo> {
@@ -398,8 +406,44 @@ pub fn list(models_dir: &Path, downloading: &HashSet<String>) -> Vec<ModelInfo> 
             recommended: m.recommended,
             installed: m.is_installed(models_dir),
             downloading: downloading.contains(m.id),
+            cloud: false,
+            maker: None,
+            error_rate: None,
+            dollars_per_hour: None,
         })
         .collect()
+}
+
+/// The cloud models, which can be used once there is an OpenRouter key.
+pub fn cloud_list(has_key: bool) -> Vec<ModelInfo> {
+    crate::cloud::CATALOG
+        .iter()
+        .map(|m| ModelInfo {
+            id: m.id,
+            name: m.name,
+            family: m.maker,
+            repo: "",
+            source: m.id,
+            description: m.description,
+            languages: "Many languages, detected automatically",
+            language_choices: crate::cloud::LANGUAGES,
+            auto_language: true,
+            size_bytes: 0,
+            recommended: m.recommended,
+            installed: has_key,
+            downloading: false,
+            cloud: true,
+            maker: Some(m.maker),
+            error_rate: Some(m.error_rate),
+            dollars_per_hour: Some(m.dollars_per_hour),
+        })
+        .collect()
+}
+
+/// The local model to use when a cloud model cannot be reached: the first one downloaded,
+/// in the order of the catalog, which puts the best first.
+pub fn first_installed(models_dir: &Path) -> Option<&'static ModelDef> {
+    CATALOG.iter().find(|m| m.is_installed(models_dir))
 }
 
 #[cfg(test)]
@@ -583,6 +627,33 @@ mod tests {
         std::fs::remove_file(model.dir(&dir).join(model.files[0].0)).unwrap();
         std::fs::write(model.dir(&dir).join(format!("{}.part", model.files[0].0)), b"x").unwrap();
         assert!(!model.is_installed(&dir));
+    }
+
+    #[test]
+    fn cloud_models_need_a_key_and_say_what_they_cost() {
+        let without = cloud_list(false);
+        assert!(!without.is_empty() && without.iter().all(|m| m.cloud && !m.installed && m.size_bytes == 0));
+        assert!(cloud_list(true)
+            .iter()
+            .all(|m| m.installed && m.dollars_per_hour.is_some() && m.error_rate.is_some()));
+        let dir = crate::test_support::temp_dir("models");
+        assert!(list(&dir, &HashSet::new()).iter().all(|m| !m.cloud));
+    }
+
+    #[test]
+    fn the_fallback_is_the_best_model_on_disk() {
+        let dir = crate::test_support::temp_dir("models");
+        assert!(first_installed(&dir).is_none());
+        for id in ["whisper-small", "canary-180m-flash"] {
+            let model = find(id).unwrap();
+            std::fs::create_dir_all(model.dir(&dir)).unwrap();
+            for (name, _, _) in model.files {
+                std::fs::write(model.dir(&dir).join(name), b"x").unwrap();
+            }
+        }
+        let first = CATALOG.iter().position(|m| m.id == "whisper-small").unwrap();
+        let second = CATALOG.iter().position(|m| m.id == "canary-180m-flash").unwrap();
+        assert_eq!(first_installed(&dir).unwrap().id, CATALOG[first.min(second)].id);
     }
 
     #[test]
