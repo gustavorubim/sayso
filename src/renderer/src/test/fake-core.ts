@@ -14,9 +14,9 @@ import type {
 
 export const DEFAULT_SETTINGS: Settings = {
   shortcut: 'Ctrl+Shift+Space',
-  mouse_button: 'none',
-  mouse_mode: 'hold',
   mode: 'hold',
+  typing_shortcut: '',
+  typing_mode: 'hold',
   model_id: null,
   language: 'auto',
   input_device: null,
@@ -32,6 +32,9 @@ export const DEFAULT_SETTINGS: Settings = {
   timing: 'after',
   rewrite_enabled: false,
   rewrite_shortcut: 'Ctrl+Shift+Alt+Space',
+  rewrite_mode: 'hold',
+  typing_rewrite_shortcut: '',
+  typing_rewrite_mode: 'hold',
   rewrite_model: 'anthropic/claude-haiku-5.5',
   rewrite_prompt: 'Fix typos.',
   capture_enabled: false,

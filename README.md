@@ -20,9 +20,9 @@ While you speak, a small indicator at the bottom of the screen shows your voice 
 
 ## Features
 
-- **One global shortcut.** Hold to talk, or press once to start and again to stop. You pick the keys.
-- **Typing shortcut.** On Windows, a spare mouse button can dictate too. It types your words key by key, for apps that
-  do not take pasted text.
+- **Four global shortcuts.** Paste your words or type them key by key, as spoken or tidied by a language model. Set
+  only the ones you want. Each has its own keys, or a spare mouse button on Windows, and its own choice between holding
+  to talk and pressing to start and stop.
 - **Text lands at the cursor.** Pasted in one go (your clipboard is put back afterwards), typed out key by key for
   apps that block pasting, or just copied.
 - **Write as you speak.** Optionally, each sentence is typed as soon as you pause, while you keep talking, instead of
@@ -31,9 +31,9 @@ While you speak, a small indicator at the bottom of the screen shows your voice 
   cancel and resume. Switch whenever you like.
 - **Cloud models, if you want them.** Seven of the most accurate transcription models on OpenRouter, with your own
   key, and a running total of what they cost by session, day, week and month.
-- **Rewrite shortcut.** An optional second shortcut that dictates and then has a language model tidy the result —
+- **Rewriting.** Optional shortcuts that dictate and then have a language model tidy the result —
   typos, false starts, clumsy phrasing — using your own [OpenRouter](https://openrouter.ai) key and any model there.
-- **Computer audio.** An optional third shortcut that writes down what you hear through your speakers or
+- **Computer audio.** An optional shortcut that writes down what you hear through your speakers or
   headphones — the other side of a call, a video, a podcast — at the cursor, as it is said.
 - **Dictionary.** Fix names and jargon the model gets wrong, or define spoken shortcuts ("my address") that expand
   into longer text.
@@ -133,32 +133,40 @@ Add `--eval <folder>` to score accuracy on your own recordings: the folder holds
 
 ## Rewrite with a language model
 
-Turn this on under **Rewrite**. Your regular shortcut keeps writing exactly what you said; the rewrite shortcut
-(`Ctrl+Shift+Alt+Space` by default, `⌥⇧ Space` on macOS) transcribes on your computer and then sends the **text** to
-OpenRouter to be cleaned up before it is written.
+Turn this on under **Rewrite**. Your regular shortcuts keep writing exactly what you said. The rewrite shortcuts
+transcribe on your computer and then send the **text** to OpenRouter to be cleaned up before it is written: one pastes
+it (`Ctrl+Shift+Alt+Space` by default, `⌥⇧ Space` on macOS), the other types it key by key (not set at first).
 
 - You bring your own OpenRouter API key. It is stored encrypted by your operating system and is billed to your account.
 - Pick any OpenRouter model and edit the instructions it follows ("use British spelling", "keep it casual").
-- Only the transcribed text is sent, only when you use the rewrite shortcut. Audio is sent only if you also pick a
+- Only the transcribed text is sent, only when you use a rewrite shortcut. Audio is sent only if you also pick a
   cloud speech model.
 - If the rewrite fails, your words are written as spoken, so nothing is lost.
 
-![The Rewrite screen: API key, shortcut, model and instructions](docs/images/rewrite.png)
+![The Rewrite screen: API key, shortcuts, model and instructions](docs/images/rewrite.png)
 
 ## Settings
 
-Change the shortcut, choose whether text is written after you finish or as you speak, pick a microphone, and choose
+Set the four shortcuts, choose whether text is written after you finish or as you speak, pick a microphone, and choose
 how text is delivered.
 
 ![The settings screen](docs/images/settings.png)
+
+A shortcut can be any key held with Ctrl, Alt or Win, or a key nobody types with on its own: F1 to F24, Pause, Insert,
+or a media key. On Windows it can also be the wheel button or a side button of the mouse.
+
+**Programmable keypads** work when each key is set to send something Sayso can tell apart from typing. F13 to F24 are
+ideal, because no ordinary keyboard has them. Out of the box many keypads send plain letters, which Sayso refuses,
+since that letter would stop working on your main keyboard too. Change them in the software that came with the keypad.
 
 **Computer audio** (off by default, `Ctrl+Shift+Alt+H`) transcribes what your default sound output is playing
 rather than the microphone, so on a call it writes the other people, not you. It works on Windows, and on Linux
 when the sound system exposes a "Monitor" input; it is not available on macOS yet. Tell people before you
 transcribe a conversation with them; in many places the law requires it.
 
-Writing as you speak always uses press-to-start and press-to-stop. Text is typed while you are still talking, and
-keys held down for hold-to-talk would turn that typing into other shortcuts.
+While writing as you speak, shortcuts made of keys always use press-to-start and press-to-stop. Text is typed while you
+are still talking, and held keys would turn that typing into other shortcuts. A mouse button can still be held, and
+the rewrite shortcuts are not affected because they write at the end.
 
 ## Privacy and security
 

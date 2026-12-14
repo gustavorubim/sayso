@@ -35,8 +35,11 @@ pub fn app_with_hotkeys(
     let dir = temp_dir("app");
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        while let Ok(HotkeyCmd::Set(slot, shortcut, reply)) = rx.recv() {
-            let _ = reply.send(register(slot, shortcut.as_deref()));
+        while let Ok(cmd) = rx.recv() {
+            let _ = match cmd {
+                HotkeyCmd::Set(slot, shortcut, reply) => reply.send(register(slot, shortcut.as_deref())).is_ok(),
+                HotkeyCmd::Pause(_, reply) => reply.send(()).is_ok(),
+            };
         }
     });
     (Arc::new(App::new(dir.clone(), tx)), dir)

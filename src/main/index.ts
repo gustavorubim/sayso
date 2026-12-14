@@ -56,6 +56,7 @@ const RENDERER_METHODS = new Set([
   'get_settings',
   'save_settings',
   'get_default_settings',
+  'pause_shortcuts',
   'get_status',
   'list_models',
   'download_model',

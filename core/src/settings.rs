@@ -2,6 +2,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::hotkey;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Replacement {
     pub from: String,
@@ -11,15 +13,15 @@ pub struct Replacement {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
-    /// Accelerator such as `Ctrl+Shift+Space` (key part is a KeyboardEvent.code name).
+    /// Dictates and writes the text as `output` says. An accelerator such as `Ctrl+Shift+Space`
+    /// (the key part is a KeyboardEvent.code name) or a mouse button: `MouseMiddle`, `MouseBack`
+    /// or `MouseForward`.
     pub shortcut: String,
-    /// The typing shortcut, a mouse button that dictates and types the text key by key: `none`, `middle`,
-    /// `back` or `forward`. Windows only.
-    pub mouse_button: String,
-    /// Like `mode`, for the mouse button.
-    pub mouse_mode: String,
     /// `hold` (push to talk) or `toggle` (press to start, press to stop).
     pub mode: String,
+    /// Dictates and types the text key by key. Empty when not set, like the shortcuts below.
+    pub typing_shortcut: String,
+    pub typing_mode: String,
     pub model_id: Option<String>,
     /// `auto` or a language code such as `en`.
     pub language: String,
@@ -37,9 +39,14 @@ pub struct Settings {
     pub replacements: Vec<Replacement>,
     /// `after` (write once the recording stops) or `live` (write at each pause while speaking).
     pub timing: String,
-    /// Whether the second shortcut, which rewrites the transcript through OpenRouter, is active.
+    /// Whether the two shortcuts that rewrite the transcript through OpenRouter are active.
     pub rewrite_enabled: bool,
+    /// Like `shortcut`, with the text rewritten.
     pub rewrite_shortcut: String,
+    pub rewrite_mode: String,
+    /// Like `typing_shortcut`, with the text rewritten.
+    pub typing_rewrite_shortcut: String,
+    pub typing_rewrite_mode: String,
     /// OpenRouter model id, such as `anthropic/claude-haiku-5.5`.
     pub rewrite_model: String,
     /// How the model should rewrite the dictation.
@@ -61,9 +68,9 @@ impl Default for Settings {
             } else {
                 "Ctrl+Shift+Space".into()
             },
-            mouse_button: "none".into(),
-            mouse_mode: "hold".into(),
             mode: "hold".into(),
+            typing_shortcut: String::new(),
+            typing_mode: "hold".into(),
             model_id: None,
             language: "auto".into(),
             input_device: None,
@@ -84,6 +91,9 @@ impl Default for Settings {
             } else {
                 "Ctrl+Shift+Alt+Space".into()
             },
+            rewrite_mode: "hold".into(),
+            typing_rewrite_shortcut: String::new(),
+            typing_rewrite_mode: "hold".into(),
             rewrite_model: "anthropic/claude-haiku-5.5".into(),
             rewrite_prompt: DEFAULT_REWRITE_PROMPT.into(),
             capture_enabled: false,
@@ -97,22 +107,38 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// The shortcut for each hotkey slot (dictation, rewrite, computer audio), `None` where
-    /// that feature is off.
-    pub fn shortcuts(&self) -> [Option<String>; 3] {
-        [
-            Some(self.shortcut.clone()),
-            self.rewrite_enabled.then(|| self.rewrite_shortcut.clone()),
-            self.capture_enabled.then(|| self.capture_shortcut.clone()),
-        ]
+    /// The shortcut for each hotkey slot, `None` where it is not set or its feature is off.
+    pub fn shortcuts(&self) -> [Option<String>; hotkey::SLOTS] {
+        let set = |on: bool, shortcut: &String| (on && !shortcut.is_empty()).then(|| shortcut.clone());
+        let mut slots = [const { None }; hotkey::SLOTS];
+        slots[hotkey::PASTE] = Some(self.shortcut.clone());
+        slots[hotkey::PASTE_REWRITE] = set(self.rewrite_enabled, &self.rewrite_shortcut);
+        slots[hotkey::CAPTURE] = set(self.capture_enabled, &self.capture_shortcut);
+        slots[hotkey::TYPE] = set(true, &self.typing_shortcut);
+        slots[hotkey::TYPE_REWRITE] = set(self.rewrite_enabled, &self.typing_rewrite_shortcut);
+        slots
+    }
+
+    /// Whether a shortcut slot records while it is held, rather than from one press to the next.
+    pub fn holds(&self, slot: usize) -> bool {
+        // Writing while still listening: held keys would turn the text into other shortcuts. A
+        // mouse button does not get in the way.
+        let free = |shortcut: &str| self.timing != "live" || crate::mouse::parse(shortcut).is_some();
+        match slot {
+            hotkey::PASTE => self.mode == "hold" && free(&self.shortcut),
+            hotkey::TYPE => self.typing_mode == "hold" && free(&self.typing_shortcut),
+            // A rewrite is always written at the end.
+            hotkey::PASTE_REWRITE => self.rewrite_mode == "hold",
+            hotkey::TYPE_REWRITE => self.typing_rewrite_mode == "hold",
+            _ => false,
+        }
     }
 
     /// How to write text from a recording that the given shortcut slot started.
     pub fn output_for(&self, slot: Option<usize>) -> &str {
-        if slot == Some(crate::hotkey::MOUSE) {
-            "keys"
-        } else {
-            &self.output
+        match slot {
+            Some(hotkey::TYPE | hotkey::TYPE_REWRITE) => "keys",
+            _ => &self.output,
         }
     }
 
@@ -120,12 +146,38 @@ impl Settings {
         std::fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|mut saved| {
+                upgrade(&mut saved);
+                serde_json::from_value(saved).ok()
+            })
             .unwrap_or_default()
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         write_atomically(path, json.as_bytes()).map_err(|e| format!("Could not save settings: {e}"))
+    }
+}
+
+/// Carries over settings saved by version 0.6 or older, where the typing shortcut could only be a
+/// mouse button and both keyboard shortcuts shared one mode.
+fn upgrade(saved: &mut serde_json::Value) {
+    let Some(saved) = saved.as_object_mut() else { return };
+    let button = match saved.get("mouse_button").and_then(|v| v.as_str()) {
+        Some("middle") => "MouseMiddle",
+        Some("back") => "MouseBack",
+        Some("forward") => "MouseForward",
+        _ => "",
+    };
+    let moved = [
+        ("typing_shortcut", Some(button.into())),
+        ("typing_mode", saved.get("mouse_mode").cloned()),
+        ("rewrite_mode", saved.get("mode").cloned()),
+    ];
+    for (name, value) in moved {
+        if let (false, Some(value)) = (saved.contains_key(name), value) {
+            saved.insert(name.into(), value);
+        }
     }
 }
 
@@ -213,37 +265,78 @@ mod tests {
     }
 
     #[test]
-    fn only_the_mouse_button_types_key_by_key() {
+    fn only_the_typing_shortcuts_type_key_by_key() {
         let s = Settings::default();
-        assert_eq!(s.output_for(Some(crate::hotkey::MOUSE)), "keys");
-        assert_eq!(s.output_for(Some(0)), "paste");
+        assert_eq!(s.output_for(Some(hotkey::TYPE)), "keys");
+        assert_eq!(s.output_for(Some(hotkey::TYPE_REWRITE)), "keys");
+        assert_eq!(s.output_for(Some(hotkey::PASTE)), "paste");
+        assert_eq!(s.output_for(Some(hotkey::PASTE_REWRITE)), "paste");
         assert_eq!(s.output_for(None), "paste");
     }
 
     #[test]
     fn shortcut_slots_follow_the_feature_switches() {
         let mut s = Settings::default();
-        assert_eq!(s.shortcuts(), [Some(s.shortcut.clone()), None, None]);
+        assert_eq!(s.shortcuts(), [Some(s.shortcut.clone()), None, None, None, None]);
+        s.typing_rewrite_shortcut = "F14".into();
+        assert_eq!(s.shortcuts()[hotkey::TYPE_REWRITE], None, "rewriting is off");
         s.rewrite_enabled = true;
         s.capture_enabled = true;
+        s.typing_shortcut = "MouseBack".into();
         assert_eq!(
             s.shortcuts(),
             [
                 Some(s.shortcut.clone()),
                 Some(s.rewrite_shortcut.clone()),
-                Some(s.capture_shortcut.clone())
+                Some(s.capture_shortcut.clone()),
+                Some("MouseBack".into()),
+                Some("F14".into()),
             ]
         );
+        s.rewrite_shortcut.clear();
+        assert_eq!(s.shortcuts()[hotkey::PASTE_REWRITE], None, "not set");
     }
 
     #[test]
     fn default_shortcuts_are_usable_and_distinct() {
         let s = Settings::default();
-        let ids: Vec<u32> = [&s.shortcut, &s.rewrite_shortcut, &s.capture_shortcut]
+        let keys: Vec<hotkey::Trigger> = [&s.shortcut, &s.rewrite_shortcut, &s.capture_shortcut]
             .iter()
-            .map(|k| crate::hotkey::parse(k).unwrap_or_else(|e| panic!("{e}")).id())
+            .map(|k| hotkey::parse(k).unwrap_or_else(|e| panic!("{e}")))
             .collect();
-        assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
+        assert!(keys[0] != keys[1] && keys[1] != keys[2] && keys[0] != keys[2]);
+    }
+
+    #[test]
+    fn shortcuts_from_version_0_6_are_carried_over() {
+        let dir = crate::test_support::temp_dir("settings");
+        let path = dir.join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"shortcut":"Ctrl+Space","mode":"toggle","mouse_button":"middle","mouse_mode":"hold",
+                "rewrite_enabled":true,"rewrite_shortcut":"Ctrl+Shift+Space"}"#,
+        )
+        .unwrap();
+        let mut s = Settings::load(&path);
+        assert_eq!((s.shortcut.as_str(), s.mode.as_str()), ("Ctrl+Space", "toggle"));
+        assert_eq!(
+            (s.typing_shortcut.as_str(), s.typing_mode.as_str()),
+            ("MouseMiddle", "hold")
+        );
+        assert_eq!(
+            (s.rewrite_shortcut.as_str(), s.rewrite_mode.as_str()),
+            ("Ctrl+Shift+Space", "toggle")
+        );
+        assert_eq!(s.typing_rewrite_shortcut, "");
+
+        // Once saved in the new form, changes stick.
+        s.typing_shortcut.clear();
+        s.rewrite_mode = "hold".into();
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), s);
+
+        std::fs::write(&path, r#"{"mouse_button":"none"}"#).unwrap();
+        assert_eq!(Settings::load(&path), Settings::default());
     }
 
     #[test]

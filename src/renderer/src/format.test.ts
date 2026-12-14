@@ -5,13 +5,13 @@ import {
   languageName,
   minutes,
   money,
-  shortcutFromEvent,
+  readShortcut,
   shortcutKeys,
   spentSince,
   timeAgo
 } from './format'
 
-/** The parts of a keydown event that `shortcutFromEvent` reads. */
+/** The parts of a keydown event that `readShortcut` reads. */
 function key(code: string, modifiers: Partial<Record<'ctrl' | 'alt' | 'shift' | 'meta', boolean>> = {}): KeyboardEvent {
   return {
     code,
@@ -22,26 +22,45 @@ function key(code: string, modifiers: Partial<Record<'ctrl' | 'alt' | 'shift' | 
   } as KeyboardEvent
 }
 
-describe('shortcutFromEvent', () => {
+describe('readShortcut', () => {
+  const refusal = (e: KeyboardEvent): string => {
+    const read = readShortcut(e)
+    return read && 'refused' in read ? read.refused : ''
+  }
+
   it('builds an accelerator the core can parse', () => {
-    expect(shortcutFromEvent(key('Space', { ctrl: true, shift: true }))).toBe('Ctrl+Shift+Space')
-    expect(shortcutFromEvent(key('KeyH', { ctrl: true, alt: true, shift: true }))).toBe('Ctrl+Alt+Shift+KeyH')
-    expect(shortcutFromEvent(key('Digit1', { meta: true }))).toBe('Super+Digit1')
+    expect(readShortcut(key('Space', { ctrl: true, shift: true }))).toEqual({ shortcut: 'Ctrl+Shift+Space' })
+    expect(readShortcut(key('KeyH', { ctrl: true, alt: true, shift: true }))).toEqual({
+      shortcut: 'Ctrl+Alt+Shift+KeyH'
+    })
+    expect(readShortcut(key('Digit1', { meta: true }))).toEqual({ shortcut: 'Super+Digit1' })
   })
 
   it('waits while only modifier keys are held', () => {
-    expect(shortcutFromEvent(key('ControlLeft', { ctrl: true }))).toBeNull()
-    expect(shortcutFromEvent(key('ShiftRight', { ctrl: true, shift: true }))).toBeNull()
+    expect(readShortcut(key('ControlLeft', { ctrl: true }))).toBeNull()
+    expect(readShortcut(key('ShiftRight', { ctrl: true, shift: true }))).toBeNull()
   })
 
-  it('refuses a bare key, which would fire on every keystroke', () => {
-    expect(shortcutFromEvent(key('KeyA'))).toBeNull()
-    expect(shortcutFromEvent(key('Space'))).toBeNull()
+  it('says why a key people type with cannot be one', () => {
+    expect(refusal(key('KeyC'))).toContain('plain C')
+    expect(refusal(key('KeyC'))).toContain('F13 to F24')
+    expect(refusal(key('Space'))).toContain('plain Space')
+    expect(refusal(key('KeyA', { shift: true }))).not.toBe('')
+    expect(refusal(key('Enter'))).not.toBe('')
+    expect(refusal(key(''))).toContain('does not say which key')
   })
 
-  it('allows a function key on its own', () => {
-    expect(shortcutFromEvent(key('F8'))).toBe('F8')
-    expect(shortcutFromEvent(key('F12', { shift: true }))).toBe('Shift+F12')
+  it('leaves copy and paste alone', () => {
+    expect(refusal(key('KeyC', { ctrl: true }))).toContain('copies')
+    expect(refusal(key('KeyV', { ctrl: true }))).toContain('pastes')
+    expect(readShortcut(key('KeyV', { ctrl: true, alt: true }))).toEqual({ shortcut: 'Ctrl+Alt+KeyV' })
+  })
+
+  it('takes keys nobody types with on their own, as programmable keypads send them', () => {
+    for (const code of ['F8', 'F13', 'F24', 'Pause', 'ScrollLock', 'AudioVolumeUp', 'MediaPlayPause', 'LaunchMail']) {
+      expect(readShortcut(key(code))).toEqual({ shortcut: code })
+    }
+    expect(readShortcut(key('F12', { shift: true }))).toEqual({ shortcut: 'Shift+F12' })
   })
 })
 
@@ -53,6 +72,9 @@ describe('shortcutKeys', () => {
     expect(shortcutKeys('Ctrl+Digit7').at(-1)).toBe('7')
     expect(shortcutKeys('Alt+Space').at(-1)).toBe('Space')
     expect(shortcutKeys('F9')).toEqual(['F9'])
+    expect(shortcutKeys('MouseBack')).toEqual(['Mouse back button'])
+    expect(shortcutKeys('Ctrl+AudioVolumeUp').at(-1)).toBe('Volume up')
+    expect(shortcutKeys('LaunchMail')).toEqual(['Launch Mail'])
   })
 
   it('ignores empty parts', () => {

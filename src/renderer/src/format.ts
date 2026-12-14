@@ -20,7 +20,23 @@ const KEY_LABELS: Record<string, string> = {
   ArrowUp: '↑',
   ArrowDown: '↓',
   ArrowLeft: '←',
-  ArrowRight: '→'
+  ArrowRight: '→',
+  MouseMiddle: 'Mouse wheel button',
+  MouseBack: 'Mouse back button',
+  MouseForward: 'Mouse forward button',
+  AudioVolumeUp: 'Volume up',
+  AudioVolumeDown: 'Volume down',
+  AudioVolumeMute: 'Mute',
+  MediaPlayPause: 'Play/Pause',
+  MediaStop: 'Stop',
+  MediaTrackNext: 'Next track',
+  MediaTrackPrevious: 'Previous track',
+  ScrollLock: 'Scroll Lock'
+}
+
+/** Whether a shortcut is a mouse button rather than keys. */
+export function isMouseButton(shortcut: string): boolean {
+  return shortcut.startsWith('Mouse')
 }
 
 /** `Ctrl+Shift+KeyD` → `['Ctrl', 'Shift', 'D']` */
@@ -33,7 +49,8 @@ export function shortcutKeys(shortcut: string): string[] {
       if (part.startsWith('Key')) return part.slice(3)
       if (part.startsWith('Digit')) return part.slice(5)
       if (part.startsWith('Numpad')) return `Num ${part.slice(6)}`
-      return part
+      // `LaunchMail` → `Launch Mail`
+      return part.replace(/([a-z])([A-Z])/g, '$1 $2')
     })
 }
 
@@ -48,19 +65,41 @@ const MODIFIER_CODES = new Set([
   'MetaRight'
 ])
 
-/** Builds an accelerator from a keydown event, or `null` while only modifiers are held. */
-export function shortcutFromEvent(e: KeyboardEvent): string | null {
-  if (MODIFIER_CODES.has(e.code) || !e.code) return null
+/** Keys nobody types with, so a shortcut can take one over on its own. */
+const SPARE_KEY = /^(F([1-9]|1\d|2[0-4])|Pause|ScrollLock|Insert|(Audio|Media|Browser|Launch)\w+)$/
+
+/** What these do in nearly every app, with Ctrl (or ⌘) alone. */
+const EVERYDAY: Record<string, string> = { KeyC: 'copies', KeyV: 'pastes', KeyX: 'cuts', KeyZ: 'undoes' }
+
+const KEYPAD_TIP = 'On a programmable keypad, set the key to send F13 to F24 in the software that came with it.'
+
+/**
+ * Reads a shortcut from a keydown event: the accelerator, or why these keys cannot be one.
+ * `null` while only modifiers are held.
+ */
+export function readShortcut(e: KeyboardEvent): { shortcut: string } | { refused: string } | null {
+  if (MODIFIER_CODES.has(e.code)) return null
+  if (!e.code || e.code === 'Unidentified') {
+    return { refused: `That key does not say which key it is, so it cannot be a shortcut. ${KEYPAD_TIP}` }
+  }
   const parts: string[] = []
   if (e.ctrlKey) parts.push('Ctrl')
   if (e.altKey) parts.push('Alt')
   if (e.shiftKey) parts.push('Shift')
   if (e.metaKey) parts.push('Super')
-  const isFunctionKey = /^F\d{1,2}$/.test(e.code)
-  // A bare letter would fire on every keystroke, so require a modifier.
-  if (parts.length === 0 && !isFunctionKey) return null
+  const modifiers = parts.join('+')
+  const pressed = shortcutKeys([...parts, e.code].join('+')).join('+')
+  // A key people type with would stop working everywhere else. Shift does not change that.
+  if ((modifiers === '' || modifiers === 'Shift') && !SPARE_KEY.test(e.code)) {
+    return {
+      refused: `That sends a plain ${pressed}, which you need for typing. Hold ${isMac ? '⌃, ⌥ or ⌘' : 'Ctrl, Alt or Win'} with it, or use another key. ${KEYPAD_TIP}`
+    }
+  }
+  if (modifiers === (isMac ? 'Super' : 'Ctrl') && EVERYDAY[e.code]) {
+    return { refused: `${pressed} ${EVERYDAY[e.code]} in other apps, and would stop doing so. Use something else.` }
+  }
   parts.push(e.code)
-  return parts.join('+')
+  return { shortcut: parts.join('+') }
 }
 
 export function bytes(n: number): string {

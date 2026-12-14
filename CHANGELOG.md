@@ -3,6 +3,24 @@
 Notable changes to Sayso. The format follows [Keep a Changelog](https://keepachangelog.com), and versions
 follow [Semantic Versioning](https://semver.org).
 
+## 0.7.0
+
+### Added
+
+- Four shortcuts in place of two: paste, type key by key, and both again with the text rewritten first. They sit side
+  by side under Settings. Each has its own choice between holding to talk and pressing to start and stop
+- Every shortcut can now be keys or, on Windows, a mouse button. Before, the typing shortcut could only be a mouse
+  button and the others only keys. Your current shortcuts are kept
+- Media, volume, browser, Pause, Scroll Lock and Insert keys can be shortcuts on their own, as F1 to F24 already could
+
+### Fixed
+
+- Recording a shortcut did nothing, without a word, when the key could not be used, such as the plain letters many
+  programmable keypads send. Sayso now says why and what to do instead
+- While a shortcut is being recorded, Sayso's current shortcuts no longer start a dictation
+- On Windows, text is no longer written while Ctrl, Shift, Alt or Win is still held down from stopping the recording,
+  which could turn it into other shortcuts
+
 ## 0.6.0
 
 ### Added

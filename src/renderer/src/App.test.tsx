@@ -95,11 +95,19 @@ describe('dictate screen', () => {
   it('lists recent dictations and the optional shortcuts', async () => {
     await start({
       ...withModel,
-      settings: { model_id: 'fast', rewrite_enabled: true, capture_enabled: true },
+      settings: {
+        model_id: 'fast',
+        rewrite_enabled: true,
+        capture_enabled: true,
+        typing_shortcut: 'MouseBack',
+        typing_rewrite_shortcut: 'F14'
+      },
       history: [{ id: Date.now(), text: 'Buy milk.', model: 'fast', duration_ms: 1200, words: 2, rewritten: false }]
     })
     expect(screen.getByText('Buy milk.')).toBeTruthy()
-    expect(screen.getByText(/tidies the wording/)).toBeTruthy()
+    expect(screen.getByText(/tidies the wording before/)).toBeTruthy()
+    expect(screen.getByText(/types your words key by key/)).toBeTruthy()
+    expect(screen.getByText(/tidies the wording, then types/)).toBeTruthy()
     expect(screen.getByText(/what the computer is playing/)).toBeTruthy()
   })
 
@@ -402,9 +410,6 @@ describe('settings', () => {
     const core = await start(withModel)
     await open('Settings')
 
-    fireEvent.change(screen.getByLabelText('How the shortcut works'), { target: { value: 'toggle' } })
-    await waitFor(() => expect(lastSave(core)?.mode).toBe('toggle'))
-
     fireEvent.change(await screen.findByLabelText('Input device'), { target: { value: 'USB Microphone' } })
     await waitFor(() => expect(lastSave(core)?.input_device).toBe('USB Microphone'))
     fireEvent.change(screen.getByLabelText('Input device'), { target: { value: '' } })
@@ -423,77 +428,138 @@ describe('settings', () => {
     await waitFor(() => expect(lastSave(core)?.launch_at_login).toBe(true))
   })
 
-  describe('typing shortcut', () => {
-    const record = (): void => {
-      fireEvent.click(screen.getByRole('button', { name: 'Record the typing shortcut' }))
+  describe('shortcuts', () => {
+    const card = (name: string): ReturnType<typeof within> => within(screen.getByRole('region', { name }))
+    const record = async (name: string): Promise<void> => {
+      fireEvent.click(card(name).getByRole('button', { name: /^(Set|Change) the shortcut/ }))
+      await card(name).findByText(/^Press (keys|the new)/)
     }
-    const onWindows = async (mouse_button: 'none' | 'back'): Promise<Awaited<ReturnType<typeof start>>> => {
-      vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
-      const core = await start({ ...withModel, settings: { model_id: 'fast', mouse_button } })
+    const recording = (): HTMLElement | null => screen.queryByRole('button', { name: /^Cancel recording/ })
+    const inSettings = async (
+      settings: Partial<Settings> = {},
+      platform = 'Win32'
+    ): Promise<Awaited<ReturnType<typeof start>>> => {
+      vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+      const core = await start({ ...withModel, hasKey: true, settings: { model_id: 'fast', ...settings } })
       await open('Settings')
       return core
     }
     afterEach(() => void vi.restoreAllMocks())
 
-    it('is set by pressing the button', async () => {
-      const core = await onWindows('none')
-      record()
-      await screen.findByText('Press the mouse button…')
-      // The left button is needed for everything else, so it is never taken.
-      fireEvent.mouseUp(window, { button: 0 })
-      fireEvent.keyDown(window, { code: 'F13' })
-      expect(await screen.findByText(/That sent a key/)).toBeTruthy()
-      expect(core.callsTo('save_settings')).toEqual([])
-      fireEvent.mouseUp(window, { button: 4 })
-      await waitFor(() => expect(lastSave(core)?.mouse_button).toBe('forward'))
-      expect(await screen.findByText('Mouse side button (forward)')).toBeTruthy()
-    })
-
-    it('frees the current button while recording and restores it on cancel', async () => {
-      const core = await onWindows('back')
-      for (const cancel of [
-        () => fireEvent.keyDown(window, { code: 'Escape' }),
-        () => fireEvent.click(screen.getByRole('button', { name: 'Cancel recording the typing shortcut' })),
-        () => fireEvent.blur(window),
-        () => open('History')
-      ]) {
-        record()
-        await screen.findByText('Press the mouse button…')
-        expect(lastSave(core)?.mouse_button).toBe('none')
-        await cancel()
-        await waitFor(() => expect(lastSave(core)?.mouse_button).toBe('back'))
-        expect(screen.queryByText('Press the mouse button…')).toBeNull()
+    it('gives each of the four its own keys and mode', async () => {
+      const core = await inSettings({ rewrite_enabled: true })
+      const four = [
+        ['Paste', 'shortcut', 'mode', 'F13'],
+        ['Paste + rewrite', 'rewrite_shortcut', 'rewrite_mode', 'F14'],
+        ['Type', 'typing_shortcut', 'typing_mode', 'F15'],
+        ['Type + rewrite', 'typing_rewrite_shortcut', 'typing_rewrite_mode', 'F16']
+      ] as const
+      for (const [name, shortcut, , code] of four) {
+        await record(name)
+        fireEvent.keyDown(window, { code })
+        await waitFor(() => expect(lastSave(core)?.[shortcut]).toBe(code))
+        expect(await card(name).findByText(code)).toBeTruthy()
+      }
+      for (const [name, , mode] of four) {
+        fireEvent.click(card(name).getByRole('radio', { name: 'Press on/off' }))
+        await waitFor(() => expect(lastSave(core)?.[mode]).toBe('toggle'))
+      }
+      // Each change left the others alone.
+      for (const [, shortcut, mode, code] of four) {
+        expect(lastSave(core)?.[shortcut]).toBe(code)
+        expect(lastSave(core)?.[mode]).toBe('toggle')
       }
     })
 
-    it('has its own hold-or-press choice', async () => {
-      const core = await onWindows('back')
-      fireEvent.change(screen.getByLabelText('How the typing shortcut works'), { target: { value: 'toggle' } })
-      await waitFor(() => expect(lastSave(core)?.mouse_mode).toBe('toggle'))
-      expect(lastSave(core)?.mode).toBe('hold')
+    it('waits for a whole combination', async () => {
+      const core = await inSettings()
+      await record('Paste')
+      fireEvent.keyDown(window, { code: 'ControlLeft', ctrlKey: true })
+      expect(core.callsTo('save_settings')).toEqual([])
+      fireEvent.keyDown(window, { code: 'KeyD', ctrlKey: true, altKey: true })
+      await waitFor(() => expect(lastSave(core)?.shortcut).toBe('Ctrl+Alt+KeyD'))
     })
 
-    it('can be removed', async () => {
-      const core = await onWindows('back')
-      fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
-      await waitFor(() => expect(lastSave(core)?.mouse_button).toBe('none'))
+    it('explains why a key cannot be used, and keeps waiting for another', async () => {
+      const core = await inSettings()
+      await record('Type')
+      fireEvent.keyDown(window, { code: 'KeyC' }) // what a keypad fresh out of the box may send
+      expect(await card('Type').findByText(/sends a plain C/)).toBeTruthy()
+      expect(core.callsTo('save_settings')).toEqual([])
+      fireEvent.keyDown(window, { code: 'F13' })
+      await waitFor(() => expect(lastSave(core)?.typing_shortcut).toBe('F13'))
+      expect(screen.queryByText(/sends a plain C/)).toBeNull()
     })
 
-    it('is not offered on other systems', async () => {
+    it('takes a mouse button on Windows, but never the left or right one', async () => {
+      const core = await inSettings()
+      await record('Type')
+      for (const button of [0, 2]) fireEvent.mouseUp(window, { button })
+      expect(core.callsTo('save_settings')).toEqual([])
+      fireEvent.mouseUp(window, { button: 4 })
+      await waitFor(() => expect(lastSave(core)?.typing_shortcut).toBe('MouseForward'))
+      expect(await card('Type').findByText('Mouse forward button')).toBeTruthy()
+    })
+
+    it('does not offer mouse buttons on other systems', async () => {
+      const core = await inSettings({}, 'Linux x86_64')
+      await record('Type')
+      expect(card('Type').getByText('Press the new shortcut…')).toBeTruthy()
+      fireEvent.mouseUp(window, { button: 4 })
+      expect(core.callsTo('save_settings')).toEqual([])
+    })
+
+    it('frees the current shortcuts while recording, however it ends', async () => {
+      const core = await inSettings()
+      for (const cancel of [
+        () => fireEvent.keyDown(window, { code: 'Escape' }),
+        () => fireEvent.click(recording()!),
+        () => fireEvent.blur(window),
+        () => fireEvent.mouseDown(document.body, { button: 0 }),
+        () => open('History')
+      ]) {
+        await record('Paste')
+        expect(core.callsTo('pause_shortcuts').at(-1)).toEqual({ paused: true })
+        await cancel()
+        await waitFor(() => expect(core.callsTo('pause_shortcuts').at(-1)).toEqual({ paused: false }))
+        expect(recording()).toBeNull()
+      }
+      expect(core.callsTo('save_settings')).toEqual([])
+    })
+
+    it('can be removed, except the main one', async () => {
+      const core = await inSettings({ typing_shortcut: 'MouseBack' })
+      expect(card('Paste').queryByRole('button', { name: /^Remove/ })).toBeNull()
+      fireEvent.click(card('Type').getByRole('button', { name: /^Remove/ }))
+      await waitFor(() => expect(lastSave(core)?.typing_shortcut).toBe(''))
+      expect(await card('Type').findByText('Not set')).toBeTruthy()
+    })
+
+    it('turns rewriting on from here, or leads to where the key is added', async () => {
+      const core = await inSettings()
+      fireEvent.click(await card('Type + rewrite').findByRole('button', { name: 'Turn on rewriting' }))
+      await waitFor(() => expect(lastSave(core)?.rewrite_enabled).toBe(true))
+      expect(await card('Type + rewrite').findByText('Not set')).toBeTruthy()
+
+      cleanup()
       await start(withModel)
       await open('Settings')
-      expect(screen.queryByText('Typing shortcut')).toBeNull()
+      fireEvent.click(card('Paste + rewrite').getByRole('button', { name: 'Set up rewriting' }))
+      expect(await screen.findByRole('heading', { level: 1, name: 'Rewrite' })).toBeTruthy()
     })
-  })
 
-  it('locks hold-or-toggle while writing as you speak', async () => {
-    const core = await start(withModel)
-    await open('Settings')
-    fireEvent.change(screen.getByLabelText('When text is written'), { target: { value: 'live' } })
-    await waitFor(() => expect(lastSave(core)?.timing).toBe('live'))
-    const mode = (await screen.findByLabelText('How the shortcut works')) as HTMLSelectElement
-    await waitFor(() => expect(mode.disabled).toBe(true))
-    expect(mode.value).toBe('toggle')
+    it('locks keys to pressing while writing as you speak', async () => {
+      const core = await inSettings({ rewrite_enabled: true, typing_shortcut: 'MouseBack' })
+      fireEvent.change(screen.getByLabelText('When text is written'), { target: { value: 'live' } })
+      await waitFor(() => expect(lastSave(core)?.timing).toBe('live'))
+      const mode = (name: string, choice: string): HTMLInputElement =>
+        card(name).getByRole('radio', { name: choice }) as HTMLInputElement
+      await waitFor(() => expect(mode('Paste', 'Hold to talk').disabled).toBe(true))
+      expect(mode('Paste', 'Press on/off').checked).toBe(true)
+      // A held mouse button does not get in the way, and a rewrite is written at the end.
+      expect(mode('Type', 'Hold to talk').disabled).toBe(false)
+      expect(mode('Paste + rewrite', 'Hold to talk').disabled).toBe(false)
+    })
   })
 
   it('only offers to restore the clipboard when pasting', async () => {
@@ -506,34 +572,12 @@ describe('settings', () => {
     const core = await start(withModel)
     await open('Settings')
     core.failNextSave = 'Could not register Ctrl+Alt+KeyD. Another app may be using it.'
-    fireEvent.change(screen.getByLabelText('How the shortcut works'), { target: { value: 'toggle' } })
+    const toggle = (): HTMLInputElement => screen.getAllByRole('radio', { name: 'Press on/off' })[0] as HTMLInputElement
+    fireEvent.click(toggle())
     expect((await screen.findByRole('alert')).textContent).toContain('Another app may be using it.')
     // The error is shown without Electron's wrapper text.
     expect(screen.getByRole('alert').textContent).not.toContain('remote method')
-    await waitFor(() =>
-      expect((screen.getByLabelText('How the shortcut works') as HTMLSelectElement).value).toBe('hold')
-    )
-  })
-
-  it('records a new shortcut from the keyboard', async () => {
-    const core = await start(withModel)
-    await open('Settings')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Change' })[0])
-    expect(screen.getByText('Press the new shortcut…')).toBeTruthy()
-    // Modifiers alone do nothing; the shortcut is complete when a real key arrives.
-    fireEvent.keyDown(window, { code: 'ControlLeft', ctrlKey: true })
-    expect(core.callsTo('save_settings')).toEqual([])
-    fireEvent.keyDown(window, { code: 'KeyD', ctrlKey: true, altKey: true })
-    await waitFor(() => expect(lastSave(core)?.shortcut).toBe('Ctrl+Alt+KeyD'))
-  })
-
-  it('cancels shortcut recording with Escape', async () => {
-    const core = await start(withModel)
-    await open('Settings')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Change' })[0])
-    fireEvent.keyDown(window, { code: 'Escape' })
-    expect(screen.queryByText('Press the new shortcut…')).toBeNull()
-    expect(core.callsTo('save_settings')).toEqual([])
+    await waitFor(() => expect(toggle().checked).toBe(false))
   })
 })
 

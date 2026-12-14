@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { AppState } from '../App'
-import { Field, ShortcutInput, Toggle } from '../components'
+import { Field, Toggle } from '../components'
 import { errorText } from '../format'
+import { ShortcutGrid } from '../shortcuts'
 
 export function RewritePage(s: AppState): React.JSX.Element {
   const { settings, update } = s
@@ -77,8 +78,8 @@ export function RewritePage(s: AppState): React.JSX.Element {
       <header className="page-head">
         <h1>Rewrite</h1>
         <p>
-          A second shortcut that dictates and then has a language model tidy the result: typos fixed, false starts
-          removed, awkward phrasing smoothed out. Your regular shortcut keeps writing exactly what you said.
+          Extra shortcuts that dictate and then have a language model tidy the result: typos fixed, false starts
+          removed, awkward phrasing smoothed out. Your regular shortcuts keep writing exactly what you said.
         </p>
       </header>
 
@@ -125,7 +126,7 @@ export function RewritePage(s: AppState): React.JSX.Element {
           )}
         </div>
         <p className="quiet fine-print">
-          When you use the rewrite shortcut, the transcribed text is sent to OpenRouter and on to the model you choose.
+          When you use a rewrite shortcut, the transcribed text is sent to OpenRouter and on to the model you choose.
           Your audio is sent only if you pick a cloud model under Speech models.
           {s.models.find((m) => m.id === settings.model_id)?.cloud &&
             ' You have, so every recording goes to OpenRouter.'}
@@ -133,31 +134,19 @@ export function RewritePage(s: AppState): React.JSX.Element {
       </section>
 
       <section className="block">
-        <h2>Shortcut</h2>
+        <h2>Shortcuts</h2>
         <div className="panel">
           <Toggle
-            label="Turn on the rewrite shortcut"
-            hint={hasKey ? 'Works alongside your regular dictation shortcut.' : 'Add an API key first.'}
+            label="Turn on the rewrite shortcuts"
+            hint={hasKey ? 'They work alongside your regular shortcuts.' : 'Add an API key first.'}
             checked={settings.rewrite_enabled}
             onChange={(v) => {
               if (v && !hasKey) s.notify('Add your OpenRouter API key first.')
               else void update({ rewrite_enabled: v })
             }}
           />
-          <Field
-            label="Rewrite shortcut"
-            hint={
-              settings.mode === 'hold'
-                ? 'Hold it, speak, and let go. The cleaned-up text is written a moment later.'
-                : 'Press it, speak, and press again. The cleaned-up text is written a moment later.'
-            }
-          >
-            <ShortcutInput
-              value={settings.rewrite_shortcut}
-              onChange={(shortcut) => update({ rewrite_shortcut: shortcut })}
-            />
-          </Field>
         </div>
+        {settings.rewrite_enabled && <ShortcutGrid s={s} rewriteOnly />}
       </section>
 
       <section className="block">

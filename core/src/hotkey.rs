@@ -1,65 +1,155 @@
-//! Global hotkeys with press *and* release events (needed for hold-to-talk).
+//! Global shortcuts with press *and* release events (needed for hold-to-talk).
 //!
 //! Hotkeys must be registered and pumped on one thread — the main thread on
 //! macOS — so this module owns the main thread for the life of the process.
 //!
-//! There are three slots: 0 is plain dictation, 1 is dictate-and-rewrite, 2 is computer audio.
+//! A shortcut is a key combination (`Ctrl+Shift+Space`) or a mouse button (`MouseBack`). There
+//! is one slot for each thing a shortcut can do.
 
 use std::str::FromStr;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 use crate::app::App;
-use crate::{mouse, rpc};
+use crate::mouse::{self, Button};
+use crate::rpc;
 
-pub const SLOTS: usize = 3;
+/// Dictate, and write the usual way (see `Settings::output`).
+pub const PASTE: usize = 0;
+/// The same, tidied by a language model first.
+pub const PASTE_REWRITE: usize = 1;
+/// Write down what the computer is playing.
+pub const CAPTURE: usize = 2;
+/// Dictate, and type the text key by key.
+pub const TYPE: usize = 3;
+/// The same, tidied by a language model first.
+pub const TYPE_REWRITE: usize = 4;
+pub const SLOTS: usize = 5;
 
-/// The mouse button reports presses like a fourth shortcut, which dictates.
-pub const MOUSE: usize = SLOTS;
+/// Shortcuts come back by themselves this long after a pause, in case nobody ends it.
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 
 pub enum HotkeyCmd {
     /// Register `shortcut` in a slot, or clear the slot with `None`. The result is sent back.
     Set(usize, Option<String>, Sender<Result<(), String>>),
+    /// Let go of every shortcut (`true`), so the interface can see the keys while a new one is
+    /// being recorded, or take them back (`false`). Answers when done.
+    Pause(bool, Sender<()>),
 }
 
-pub fn parse(shortcut: &str) -> Result<HotKey, String> {
-    HotKey::from_str(shortcut).map_err(|e| format!("\"{shortcut}\" is not a usable shortcut: {e}"))
+/// What sets off a shortcut.
+#[derive(Clone, Copy, Debug)]
+pub enum Trigger {
+    Key(HotKey),
+    Mouse(Button),
+}
+
+impl PartialEq for Trigger {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Trigger::Key(a), Trigger::Key(b)) => a.id() == b.id(),
+            (Trigger::Mouse(a), Trigger::Mouse(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+pub fn parse(shortcut: &str) -> Result<Trigger, String> {
+    if let Some(button) = mouse::parse(shortcut) {
+        return Ok(Trigger::Mouse(button));
+    }
+    HotKey::from_str(shortcut)
+        .map(Trigger::Key)
+        .map_err(|e| format!("\"{shortcut}\" is not a usable shortcut: {e}"))
 }
 
 struct Registered {
     manager: Option<GlobalHotKeyManager>,
-    slots: [Option<HotKey>; SLOTS],
+    mouse: mouse::Watcher,
+    slots: [Option<Trigger>; SLOTS],
+    /// While paused, when to stop waiting and take the shortcuts back.
+    paused_until: Option<Instant>,
 }
 
 impl Registered {
     fn set(&mut self, slot: usize, shortcut: Option<&str>) -> Result<(), String> {
-        let manager = self
-            .manager
-            .as_ref()
-            .ok_or("Global shortcuts are not available in this session (on Linux, Wayland is not supported yet).")?;
+        self.resume();
         let wanted = shortcut.map(parse).transpose()?;
-        if self.slots[slot].map(|h| h.id()) == wanted.map(|h| h.id()) {
+        let old = self.slots[slot];
+        if old == wanted {
             return Ok(());
         }
-        if let Some(hotkey) = wanted {
-            manager.register(hotkey).map_err(|e| {
-                format!(
-                    "Could not register {}. Another app may be using it. ({e})",
-                    shortcut.unwrap_or_default()
-                )
-            })?;
+        if let Some(Trigger::Key(hotkey)) = wanted {
+            self.register(hotkey, shortcut.unwrap_or_default())?;
         }
-        if let Some(old) = std::mem::replace(&mut self.slots[slot], wanted) {
-            let _ = manager.unregister(old);
+        self.slots[slot] = wanted;
+        if let Err(e) = self.watch_mouse() {
+            self.slots[slot] = old;
+            let _ = self.watch_mouse();
+            return Err(e);
+        }
+        if let Some(Trigger::Key(hotkey)) = old {
+            self.unregister(hotkey);
         }
         Ok(())
     }
 
-    fn slot_of(&self, id: u32) -> Option<usize> {
-        self.slots.iter().position(|h| h.map(|h| h.id()) == Some(id))
+    fn register(&self, hotkey: HotKey, name: &str) -> Result<(), String> {
+        self.manager
+            .as_ref()
+            .ok_or("Global shortcuts are not available in this session (on Linux, Wayland is not supported yet).")?
+            .register(hotkey)
+            .map_err(|e| format!("Could not register {name}. Another app may be using it. ({e})"))
+    }
+
+    fn unregister(&self, hotkey: HotKey) {
+        if let Some(manager) = &self.manager {
+            let _ = manager.unregister(hotkey);
+        }
+    }
+
+    fn watch_mouse(&mut self) -> Result<(), String> {
+        let buttons = self.slots.iter().filter_map(|t| match t {
+            Some(Trigger::Mouse(button)) => Some(*button),
+            _ => None,
+        });
+        self.mouse.watch(buttons.collect())
+    }
+
+    fn pause(&mut self) {
+        if self.paused_until.replace(Instant::now() + LONGEST_PAUSE).is_some() {
+            return;
+        }
+        for trigger in self.slots.into_iter().flatten() {
+            if let Trigger::Key(hotkey) = trigger {
+                self.unregister(hotkey);
+            }
+        }
+        let _ = self.mouse.watch(Vec::new());
+    }
+
+    fn resume(&mut self) {
+        if self.paused_until.take().is_none() {
+            return;
+        }
+        for trigger in self.slots.into_iter().flatten() {
+            if let Trigger::Key(hotkey) = trigger {
+                if let Err(e) = self.register(hotkey, &hotkey.to_string()) {
+                    rpc::emit("hotkey-error", e);
+                }
+            }
+        }
+        if let Err(e) = self.watch_mouse() {
+            rpc::emit("hotkey-error", e);
+        }
+    }
+
+    fn slot_of(&self, matches: impl Fn(&Trigger) -> bool) -> Option<usize> {
+        self.slots.iter().position(|t| t.as_ref().is_some_and(&matches))
     }
 }
 
@@ -71,12 +161,16 @@ pub fn run(app: Arc<App>, commands: Receiver<HotkeyCmd>) -> ! {
             None
         }
     };
+    let (mouse_tx, mouse_events) = std::sync::mpsc::channel();
     let mut registered = Registered {
         manager,
+        mouse: mouse::Watcher::new(mouse_tx),
         slots: [None; SLOTS],
+        paused_until: None,
     };
 
-    for (slot, shortcut) in app.settings.lock().unwrap().clone().shortcuts().into_iter().enumerate() {
+    let shortcuts = app.settings.lock().unwrap().shortcuts();
+    for (slot, shortcut) in shortcuts.into_iter().enumerate() {
         if let Some(shortcut) = shortcut {
             if let Err(e) = registered.set(slot, Some(&shortcut)) {
                 rpc::emit("hotkey-error", e);
@@ -84,31 +178,37 @@ pub fn run(app: Arc<App>, commands: Receiver<HotkeyCmd>) -> ! {
         }
     }
 
-    let (mouse_tx, mouse_events) = std::sync::mpsc::channel();
-    let mut mouse_watcher = mouse::Watcher::new(mouse_tx);
-
     let events = GlobalHotKeyEvent::receiver();
     loop {
         pump();
 
-        let button = mouse::parse(&app.settings.lock().unwrap().mouse_button);
-        if let Err(e) = mouse_watcher.watch(button) {
-            rpc::emit("hotkey-error", e);
+        while let Ok((button, pressed)) = mouse_events.try_recv() {
+            if let Some(slot) = registered.slot_of(|t| *t == Trigger::Mouse(button)) {
+                app.on_hotkey(slot, pressed);
+            }
         }
-        while let Ok(pressed) = mouse_events.try_recv() {
-            app.on_hotkey(MOUSE, pressed);
-        }
-
         while let Ok(event) = events.try_recv() {
-            if let Some(slot) = registered.slot_of(event.id) {
+            let same = |t: &Trigger| matches!(t, Trigger::Key(k) if k.id() == event.id);
+            if let Some(slot) = registered.slot_of(same) {
                 app.on_hotkey(slot, event.state == HotKeyState::Pressed);
             }
         }
 
+        if registered.paused_until.is_some_and(|end| Instant::now() >= end) {
+            registered.resume();
+        }
         while let Ok(cmd) = commands.try_recv() {
             match cmd {
                 HotkeyCmd::Set(slot, shortcut, reply) => {
                     let _ = reply.send(registered.set(slot, shortcut.as_deref()));
+                }
+                HotkeyCmd::Pause(paused, reply) => {
+                    if paused {
+                        registered.pause();
+                    } else {
+                        registered.resume();
+                    }
+                    let _ = reply.send(());
                 }
             }
         }
@@ -161,6 +261,23 @@ mod tests {
             "Super+Shift+F9",
             "Ctrl+Digit1",
             "F8",
+            // What small programmable keypads can be set to send.
+            "F13",
+            "F24",
+            "Ctrl+Shift+F13",
+            "Pause",
+            "ScrollLock",
+            "Insert",
+            "AudioVolumeUp",
+            "AudioVolumeDown",
+            "AudioVolumeMute",
+            "MediaPlayPause",
+            "MediaStop",
+            "MediaTrackNext",
+            "MediaTrackPrevious",
+            "BrowserHome",
+            "LaunchMail",
+            "MouseBack",
         ] {
             assert!(parse(s).is_ok(), "{s} should parse");
         }
@@ -169,14 +286,12 @@ mod tests {
     }
 
     #[test]
-    fn different_shortcuts_have_different_ids() {
-        assert_ne!(
-            parse("Ctrl+Shift+Space").unwrap().id(),
-            parse("Ctrl+Alt+Space").unwrap().id()
-        );
-        assert_eq!(
-            parse("Ctrl+Shift+Space").unwrap().id(),
-            parse("Shift+Ctrl+Space").unwrap().id()
-        );
+    fn shortcuts_are_compared_by_what_sets_them_off() {
+        let same = |a: &str, b: &str| parse(a).unwrap() == parse(b).unwrap();
+        assert!(same("Ctrl+Shift+Space", "Shift+Ctrl+Space"));
+        assert!(same("MouseBack", "MouseBack"));
+        assert!(!same("Ctrl+Shift+Space", "Ctrl+Alt+Space"));
+        assert!(!same("MouseBack", "MouseForward"));
+        assert!(!same("MouseBack", "BrowserBack"));
     }
 }

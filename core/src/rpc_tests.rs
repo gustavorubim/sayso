@@ -356,38 +356,85 @@ fn recording_does_not_start_without_a_model() {
 }
 
 #[test]
-fn the_shortcut_and_the_mouse_button_each_have_their_own_mode() {
-    use crate::hotkey::MOUSE;
-    const KEYS: usize = 0;
+fn each_shortcut_has_its_own_mode() {
+    use crate::hotkey::{CAPTURE, PASTE, PASTE_REWRITE, TYPE, TYPE_REWRITE};
 
-    // (shortcut mode, mouse mode, when text is written, which one is let go, does that stop it)
-    for (keys, mouse, timing, slot, stops) in [
-        ("hold", "toggle", "after", KEYS, true),
-        ("hold", "toggle", "after", MOUSE, false),
-        ("toggle", "hold", "after", KEYS, false),
-        ("toggle", "hold", "after", MOUSE, true),
-        // Writing as you speak rules out holding keys, but not holding a mouse button.
-        ("hold", "hold", "live", KEYS, false),
-        ("hold", "hold", "live", MOUSE, true),
-    ] {
+    let stops = |slot: usize, change: &dyn Fn(&mut Settings)| {
         let (app, _) = app();
-        {
-            let mut s = app.settings.lock().unwrap();
-            s.mode = keys.into();
-            s.mouse_mode = mouse.into();
-            s.timing = timing.into();
-        }
+        change(&mut app.settings.lock().unwrap());
         app.fake_recording(slot);
         app.on_hotkey(slot, false);
-        let recording = dispatch(&app, "get_status", Value::Null).unwrap()["phase"] == "recording";
-        assert_eq!(recording, !stops, "{keys}/{mouse}/{timing}, slot {slot}");
+        dispatch(&app, "get_status", Value::Null).unwrap()["phase"] != "recording"
+    };
+    for slot in [PASTE, PASTE_REWRITE, TYPE, TYPE_REWRITE] {
+        let set = |s: &mut Settings, mine: &str, others: &str| {
+            for (i, mode) in [
+                (PASTE, &mut s.mode),
+                (PASTE_REWRITE, &mut s.rewrite_mode),
+                (TYPE, &mut s.typing_mode),
+                (TYPE_REWRITE, &mut s.typing_rewrite_mode),
+            ] {
+                *mode = if i == slot { mine } else { others }.into();
+            }
+        };
+        assert!(stops(slot, &|s| set(s, "hold", "toggle")), "slot {slot} held");
+        assert!(!stops(slot, &|s| set(s, "toggle", "hold")), "slot {slot} pressed");
+    }
+    assert!(!stops(CAPTURE, &|_| {}), "computer audio runs until the next press");
+
+    // Writing as you speak rules out holding keys, but not holding a mouse button. A rewrite
+    // is written at the end either way.
+    let live = |shortcut: &'static str| {
+        move |s: &mut Settings| {
+            s.timing = "live".into();
+            s.shortcut = shortcut.into();
+            s.typing_shortcut = shortcut.into();
+        }
+    };
+    for slot in [PASTE, TYPE] {
+        assert!(!stops(slot, &live("Ctrl+Space")), "slot {slot}");
+        assert!(stops(slot, &live("MouseBack")), "slot {slot}");
+    }
+    assert!(stops(PASTE_REWRITE, &live("Ctrl+Space")));
+    assert!(stops(TYPE_REWRITE, &live("Ctrl+Space")));
+}
+
+#[test]
+fn keys_and_mouse_buttons_share_the_same_shortcuts() {
+    let (app, _) = app();
+    let mut s = Settings::default();
+    s.rewrite_enabled = true;
+    s.shortcut = "F13".into();
+    s.rewrite_shortcut = "F14".into();
+    s.typing_shortcut = "MouseBack".into();
+    s.typing_rewrite_shortcut = "F15".into();
+    app.save_settings(s.clone()).unwrap();
+
+    s.typing_rewrite_shortcut = "MouseBack".into();
+    let err = app.save_settings(s.clone()).unwrap_err();
+    assert!(err.contains("different"), "{err}");
+
+    // All but the first can be cleared.
+    s.typing_shortcut.clear();
+    s.typing_rewrite_shortcut.clear();
+    s.rewrite_shortcut.clear();
+    app.save_settings(s.clone()).unwrap();
+    s.shortcut.clear();
+    assert!(app.save_settings(s).is_err());
+}
+
+#[test]
+fn shortcuts_can_be_paused_while_a_new_one_is_recorded() {
+    let (app, _) = app();
+    for paused in [true, false] {
+        dispatch(&app, "pause_shortcuts", json!({ "paused": paused })).unwrap();
     }
 }
 
 #[test]
-fn letting_go_of_one_button_does_not_end_what_the_other_started() {
+fn letting_go_of_one_shortcut_does_not_end_what_another_started() {
     let (app, _) = app();
-    app.fake_recording(crate::hotkey::MOUSE);
+    app.fake_recording(crate::hotkey::TYPE);
     app.on_hotkey(0, true);
     app.on_hotkey(0, false);
     assert_eq!(
