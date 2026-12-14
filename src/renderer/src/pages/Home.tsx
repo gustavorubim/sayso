@@ -1,13 +1,13 @@
 import type { AppState } from '../App'
 import { Keys } from '../components'
-import { timeAgo } from '../format'
+import { isMouseButton, timeAgo } from '../format'
 import { SpendingSummary } from '../spending'
 
 export function HomePage(s: AppState): React.JSX.Element {
   const active = s.models.find((m) => m.id === s.settings.model_id && m.installed)
   const liveWriting = s.settings.timing === 'live'
-  // Live writing is always press-to-toggle (see Settings).
-  const hold = s.settings.mode === 'hold' && !liveWriting
+  // Keys are always press-to-toggle while writing live (see Settings).
+  const hold = s.settings.mode === 'hold' && (!liveWriting || isMouseButton(s.settings.shortcut))
   const words = s.history.reduce((sum, h) => sum + h.words, 0)
   const live = s.status.phase === 'recording' || s.status.phase === 'transcribing' || s.status.phase === 'rewriting'
 
@@ -17,7 +17,7 @@ export function HomePage(s: AppState): React.JSX.Element {
         <Keys shortcut={s.settings.shortcut} size="xl" />
         <h1>
           {liveWriting
-            ? 'Press the shortcut and speak. Your words are typed at each pause. Press it again to stop.'
+            ? `${hold ? 'Hold' : 'Press'} the shortcut and speak. Your words are typed at each pause. ${hold ? 'Let go' : 'Press it again'} to stop.`
             : hold
               ? 'Hold the shortcut and speak. Let go, and your words are typed where the cursor is.'
               : 'Press the shortcut and speak. Press it again, and your words are typed where the cursor is.'}
@@ -35,15 +35,26 @@ export function HomePage(s: AppState): React.JSX.Element {
             Choose a speech model
           </button>
         )}
+        {active && s.settings.typing_shortcut && (
+          <p className="hero-second">
+            <Keys shortcut={s.settings.typing_shortcut} /> types your words key by key, for apps that do not take pasted
+            text.
+          </p>
+        )}
         {active && s.settings.capture_enabled && (
           <p className="hero-second">
             <Keys shortcut={s.settings.capture_shortcut} /> writes down what the computer is playing. Press it again to
             stop.
           </p>
         )}
-        {active && s.settings.rewrite_enabled && (
+        {active && s.settings.rewrite_enabled && s.settings.rewrite_shortcut && (
           <p className="hero-second">
-            <Keys shortcut={s.settings.rewrite_shortcut} /> does the same, then tidies the wording before writing it.
+            <Keys shortcut={s.settings.rewrite_shortcut} /> tidies the wording before writing it.
+          </p>
+        )}
+        {active && s.settings.rewrite_enabled && s.settings.typing_rewrite_shortcut && (
+          <p className="hero-second">
+            <Keys shortcut={s.settings.typing_rewrite_shortcut} /> tidies the wording, then types it key by key.
           </p>
         )}
       </section>

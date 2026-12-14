@@ -7,11 +7,12 @@ export interface Replacement {
 }
 
 export interface Settings {
+  /** Keys (`Ctrl+Shift+Space`) or, on Windows, a mouse button (`MouseBack`), like every shortcut here. */
   shortcut: string
-  /** The typing shortcut: dictates, then types the text key by key. Windows only. */
-  mouse_button: 'none' | 'middle' | 'back' | 'forward'
-  mouse_mode: 'hold' | 'toggle'
   mode: 'hold' | 'toggle'
+  /** Dictates, then types the text key by key. Empty when not set. */
+  typing_shortcut: string
+  typing_mode: 'hold' | 'toggle'
   model_id: string | null
   language: string
   input_device: string | null
@@ -27,7 +28,12 @@ export interface Settings {
   /** `after`: write when the recording stops. `live`: write at each pause while speaking. */
   timing: 'after' | 'live'
   rewrite_enabled: boolean
+  /** Empty when not set. */
   rewrite_shortcut: string
+  rewrite_mode: 'hold' | 'toggle'
+  /** Empty when not set. */
+  typing_rewrite_shortcut: string
+  typing_rewrite_mode: 'hold' | 'toggle'
   rewrite_model: string
   rewrite_prompt: string
   capture_enabled: boolean
@@ -140,6 +146,8 @@ export interface CoreEvents {
 export interface CoreMethods {
   get_settings: { params: void; result: Settings }
   save_settings: { params: Settings; result: Settings }
+  /** Lets go of every shortcut while a new one is being recorded, or takes them back. */
+  pause_shortcuts: { params: { paused: boolean }; result: null }
   get_status: { params: void; result: Status }
   list_models: { params: void; result: ModelInfo[] }
   download_model: { params: { id: string }; result: null }

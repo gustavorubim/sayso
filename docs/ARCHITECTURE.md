@@ -40,11 +40,14 @@ Variations on this path:
 
 - **Writing as you speak.** The recorder also streams 16 kHz audio to a worker (`App::live_worker`) that runs the
   voice-activity model on it and performs steps 4–6 for each utterance as soon as the speaker pauses.
-- **Typing shortcut** (Windows). `mouse.rs` watches one mouse button and reports it to `App::on_hotkey` like a fourth
-  shortcut. In step 6, `keys.rs` then types the text key by key instead of pasting it.
-- **Computer audio.** The third shortcut records the default output device (a WASAPI loopback on Windows)
+- **Shortcut slots.** `hotkey.rs` has one slot for each thing a shortcut can do: paste, type, the same two with a
+  rewrite, and computer audio. Any slot can hold keys or, on Windows, a mouse button, which `mouse.rs` watches with a
+  low-level hook that exists only while one is in use. While the interface records a new shortcut it sends
+  `pause_shortcuts`, so keys that are already taken reach the window. A pause ends by itself after a minute.
+- **Typing shortcuts.** In step 6, `keys.rs` types the text key by key instead of pasting it.
+- **Computer audio.** This shortcut records the default output device (a WASAPI loopback on Windows)
   through the same live path. Audio is streamed to the worker and dropped, so memory stays flat on long calls.
-- **Rewrite shortcut.** Between steps 5 and 6, `rewrite.rs` sends the text to OpenRouter and the reply is delivered
+- **Rewrite shortcuts.** Between steps 5 and 6, `rewrite.rs` sends the text to OpenRouter and the reply is delivered
   instead. If the request fails, the plain transcript is delivered and the error is shown.
 
 7. `status` events drive the indicator window, which Electron shows without activating so focus never moves.
@@ -94,7 +97,7 @@ Everything lives in Electron's per-user data folder (`%APPDATA%/sayso`,
 - A rewrite reply is treated as untrusted: see `sanitize` in `core/src/rewrite.rs`.
 - External links open in the system browser and only for `huggingface.co`, `github.com` and `openrouter.ai`.
 - Network access is limited to model downloads from Hugging Face, update checks against GitHub Releases, and
-  requests to OpenRouter: the transcribed text when the rewrite shortcut is used, and the recording when a cloud
+  requests to OpenRouter: the transcribed text when a rewrite shortcut is used, and the recording when a cloud
   speech model is chosen.
 - The OpenRouter key is encrypted with Electron's `safeStorage`. The interface can set or remove it but cannot
   read it back; the core receives it at start-up and keeps it in memory only.

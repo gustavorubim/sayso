@@ -1,6 +1,6 @@
-//! The typing shortcut: a mouse button as a second way to dictate.
+//! Mouse buttons as shortcuts.
 //!
-//! Windows only: the button is watched with a low-level mouse hook. The system calls the hook
+//! Windows only: the buttons are watched with a low-level mouse hook. The system calls the hook
 //! for every mouse movement and waits for the answer, so it lives on its own thread that does
 //! nothing else, and exists only while a button is chosen.
 
@@ -13,43 +13,45 @@ pub enum Button {
     Forward,
 }
 
-/// Reads the `mouse_button` setting. Anything unknown means no button.
-pub fn parse(name: &str) -> Option<Button> {
-    match name {
-        "middle" => Some(Button::Middle),
-        "back" => Some(Button::Back),
-        "forward" => Some(Button::Forward),
+/// Reads a shortcut that is a mouse button. Left and right are missing on purpose: taking
+/// those over would make the computer unusable.
+pub fn parse(shortcut: &str) -> Option<Button> {
+    match shortcut {
+        "MouseMiddle" => Some(Button::Middle),
+        "MouseBack" => Some(Button::Back),
+        "MouseForward" => Some(Button::Forward),
         _ => None,
     }
 }
 
-/// Keeps the watched button in step with the setting.
+/// Keeps the watched buttons in step with the settings.
 pub struct Watcher {
-    events: Sender<bool>,
-    button: Option<Button>,
+    events: Sender<(Button, bool)>,
+    buttons: Vec<Button>,
     hook: Option<platform::Hook>,
 }
 
 impl Watcher {
-    /// `events` gets `true` for each press of the chosen button and `false` for each release.
-    pub fn new(events: Sender<bool>) -> Self {
+    /// `events` gets `true` for each press of a chosen button and `false` for each release.
+    pub fn new(events: Sender<(Button, bool)>) -> Self {
         Self {
             events,
-            button: None,
+            buttons: Vec::new(),
             hook: None,
         }
     }
 
-    /// Cheap when nothing changed, so it can be called on every turn of the event loop.
-    pub fn watch(&mut self, button: Option<Button>) -> Result<(), String> {
-        if button == self.button {
+    /// Watches exactly these buttons. Does nothing when they are the same as before.
+    pub fn watch(&mut self, buttons: Vec<Button>) -> Result<(), String> {
+        if buttons == self.buttons {
             return Ok(());
         }
-        self.button = button;
         self.hook = None; // stops the old one first
-        if let Some(button) = button {
-            self.hook = Some(platform::Hook::start(button, self.events.clone())?);
+        self.buttons.clear();
+        if !buttons.is_empty() {
+            self.hook = Some(platform::Hook::start(buttons.clone(), self.events.clone())?);
         }
+        self.buttons = buttons;
         Ok(())
     }
 }
@@ -74,9 +76,9 @@ mod platform {
     use super::Button;
 
     struct Watched {
-        button: Button,
-        events: Sender<bool>,
-        held: bool,
+        buttons: Vec<Button>,
+        events: Sender<(Button, bool)>,
+        held: Vec<Button>,
     }
 
     thread_local! {
@@ -90,11 +92,11 @@ mod platform {
     }
 
     impl Hook {
-        pub fn start(button: Button, events: Sender<bool>) -> Result<Self, String> {
+        pub fn start(buttons: Vec<Button>, events: Sender<(Button, bool)>) -> Result<Self, String> {
             let (ready_tx, ready_rx) = mpsc::channel();
             let thread = std::thread::Builder::new()
                 .name("mouse".into())
-                .spawn(move || run(button, events, ready_tx))
+                .spawn(move || run(buttons, events, ready_tx))
                 .map_err(|e| format!("Could not watch the mouse button: {e}"))?;
             let thread_id = ready_rx
                 .recv()
@@ -115,7 +117,7 @@ mod platform {
         }
     }
 
-    fn run(button: Button, events: Sender<bool>, ready: Sender<Result<u32, String>>) {
+    fn run(buttons: Vec<Button>, events: Sender<(Button, bool)>, ready: Sender<Result<u32, String>>) {
         unsafe {
             // Recognition keeps every core busy; without this the pointer would stutter.
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
@@ -124,9 +126,9 @@ mod platform {
             PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
 
             WATCHED.set(Some(Watched {
-                button,
+                buttons,
                 events,
-                held: false,
+                held: Vec::new(),
             }));
             let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), GetModuleHandleW(std::ptr::null()), 0);
             if hook.is_null() {
@@ -140,8 +142,8 @@ mod platform {
         }
         // Turned off while the button was down: its release will not be seen any more.
         if let Some(watched) = WATCHED.take() {
-            if watched.held {
-                let _ = watched.events.send(false);
+            for button in watched.held {
+                let _ = watched.events.send((button, false));
             }
         }
     }
@@ -151,12 +153,15 @@ mod platform {
             let info = &*(data as *const MSLLHOOKSTRUCT);
             if let Some((button, pressed)) = decode(message as u32, info.mouseData) {
                 let ours = WATCHED.with_borrow_mut(|watched| match watched {
-                    Some(w) if w.button == button => {
+                    Some(w) if w.buttons.contains(&button) => {
                         // A release whose press came before the hook belongs to another app.
-                        let ours = pressed || w.held;
-                        w.held = pressed;
+                        let ours = pressed || w.held.contains(&button);
+                        w.held.retain(|&b| b != button);
+                        if pressed {
+                            w.held.push(button);
+                        }
                         if ours {
-                            let _ = w.events.send(pressed);
+                            let _ = w.events.send((button, pressed));
                         }
                         ours
                     }
@@ -196,8 +201,8 @@ mod platform {
     pub struct Hook;
 
     impl Hook {
-        pub fn start(_: Button, _: Sender<bool>) -> Result<Self, String> {
-            Err("Dictating with a mouse button is only available on Windows.".into())
+        pub fn start(_: Vec<Button>, _: Sender<(Button, bool)>) -> Result<Self, String> {
+            Err("Mouse buttons can only be shortcuts on Windows.".into())
         }
     }
 }
@@ -208,11 +213,11 @@ mod tests {
 
     #[test]
     fn reads_the_setting() {
-        assert_eq!(parse("middle"), Some(Button::Middle));
-        assert_eq!(parse("back"), Some(Button::Back));
-        assert_eq!(parse("forward"), Some(Button::Forward));
-        assert_eq!(parse("none"), None);
-        assert_eq!(parse("left"), None, "the left button must never be taken over");
+        assert_eq!(parse("MouseMiddle"), Some(Button::Middle));
+        assert_eq!(parse("MouseBack"), Some(Button::Back));
+        assert_eq!(parse("MouseForward"), Some(Button::Forward));
+        assert_eq!(parse("Ctrl+Space"), None);
+        assert_eq!(parse("MouseLeft"), None, "the left button must never be taken over");
     }
 
     #[cfg(windows)]
@@ -240,17 +245,20 @@ mod tests {
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
         let wait = Duration::from_secs(2);
 
-        watcher.watch(Some(Button::Forward)).unwrap();
-        enigo.button(Key::Forward, Direction::Press).unwrap();
-        assert_eq!(rx.recv_timeout(wait), Ok(true));
-        enigo.button(Key::Forward, Direction::Release).unwrap();
-        assert_eq!(rx.recv_timeout(wait), Ok(false));
+        // Two at once, as when each has its own shortcut.
+        watcher.watch(vec![Button::Forward, Button::Back]).unwrap();
+        for (key, button) in [(Key::Forward, Button::Forward), (Key::Back, Button::Back)] {
+            enigo.button(key, Direction::Press).unwrap();
+            assert_eq!(rx.recv_timeout(wait), Ok((button, true)));
+            enigo.button(key, Direction::Release).unwrap();
+            assert_eq!(rx.recv_timeout(wait), Ok((button, false)));
+        }
 
         // Turning it off while the button is down must not leave a recording running.
         enigo.button(Key::Forward, Direction::Press).unwrap();
-        assert_eq!(rx.recv_timeout(wait), Ok(true));
-        watcher.watch(None).unwrap();
-        assert_eq!(rx.recv_timeout(wait), Ok(false));
+        assert_eq!(rx.recv_timeout(wait), Ok((Button::Forward, true)));
+        watcher.watch(Vec::new()).unwrap();
+        assert_eq!(rx.recv_timeout(wait), Ok((Button::Forward, false)));
         enigo.button(Key::Forward, Direction::Release).unwrap();
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
     }

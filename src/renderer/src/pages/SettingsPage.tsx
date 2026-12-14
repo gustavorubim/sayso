@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { Settings } from '../../../shared/types'
 import type { AppState } from '../App'
-import { Field, MouseButtonInput, ShortcutInput, Toggle } from '../components'
+import { Field, Toggle } from '../components'
+import { ShortcutGrid, ShortcutInput } from '../shortcuts'
 
 const isLinux = navigator.platform.toLowerCase().includes('linux')
 
@@ -42,66 +43,18 @@ export function SettingsPage(s: AppState): React.JSX.Element {
       </header>
 
       <section className="block">
-        <h2>Shortcut</h2>
+        <h2>Shortcuts</h2>
+        <p className="quiet block-note">
+          Four ways to dictate, in every app while Sayso is running. Each takes its own keys
+          {isWindows && ' or mouse button'}.
+        </p>
+        <ShortcutGrid s={s} />
         <div className="panel">
-          <Field
-            label={settings.output === 'paste' ? 'Paste shortcut' : 'Dictation shortcut'}
-            hint="Works in every app while Sayso is running."
-          >
-            <ShortcutInput value={settings.shortcut} onChange={(shortcut) => update({ shortcut })} />
-          </Field>
-          <Field
-            label="How the shortcut works"
-            hint={
-              settings.timing === 'live'
-                ? 'Writing as you speak always uses press to start and stop: held keys would get in the way of the text being typed.'
-                : settings.mode === 'hold'
-                  ? 'Records while the shortcut is held down.'
-                  : 'Press once to start, again to stop. Better for long dictation.'
-            }
-          >
-            <select
-              value={settings.timing === 'live' ? 'toggle' : settings.mode}
-              disabled={settings.timing === 'live'}
-              onChange={(e) => void update({ mode: e.target.value as Settings['mode'] })}
-              aria-label="How the shortcut works"
-            >
-              <option value="hold">Hold to talk</option>
-              <option value="toggle">Press to start and stop</option>
-            </select>
-          </Field>
-          {isWindows && (
-            <Field
-              label="Typing shortcut"
-              hint="A mouse button that types your words key by key, for apps that do not take pasted text. It stops doing its usual job."
-            >
-              <MouseButtonInput value={settings.mouse_button} onChange={(mouse_button) => update({ mouse_button })} />
-            </Field>
-          )}
-          {isWindows && (
-            <Field
-              label="How the typing shortcut works"
-              hint={
-                settings.mouse_mode === 'hold'
-                  ? 'Records while the button is held down.'
-                  : 'Press once to start, again to stop.'
-              }
-            >
-              <select
-                value={settings.mouse_mode}
-                onChange={(e) => void update({ mouse_mode: e.target.value as Settings['mouse_mode'] })}
-                aria-label="How the typing shortcut works"
-              >
-                <option value="hold">Hold to talk</option>
-                <option value="toggle">Press to start and stop</option>
-              </select>
-            </Field>
-          )}
           <Field
             label="When text is written"
             hint={
               settings.timing === 'live'
-                ? 'Each sentence appears as soon as you pause, while you keep talking.'
+                ? 'Each sentence appears as soon as you pause, while you keep talking. Shortcuts made of keys then always work by pressing, because held keys would get in the way of the text. Rewriting still waits until you finish.'
                 : 'Everything you said appears at once when you finish.'
             }
           >
@@ -131,6 +84,7 @@ export function SettingsPage(s: AppState): React.JSX.Element {
             hint="Press to start, press again to stop. Text is written at the cursor each time the speaker pauses."
           >
             <ShortcutInput
+              name="Computer audio"
               value={settings.capture_shortcut}
               onChange={(shortcut) => update({ capture_shortcut: shortcut })}
             />

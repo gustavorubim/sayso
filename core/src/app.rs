@@ -50,8 +50,8 @@ pub enum Kind {
 impl Kind {
     fn from_slot(slot: usize) -> Kind {
         match slot {
-            1 => Kind::Rewrite,
-            2 => Kind::Capture,
+            hotkey::PASTE_REWRITE | hotkey::TYPE_REWRITE => Kind::Rewrite,
+            hotkey::CAPTURE => Kind::Capture,
             _ => Kind::Dictate,
         }
     }
@@ -90,8 +90,8 @@ pub struct App {
     phase: Mutex<Phase>,
     session: Mutex<Option<Session>>,
     engine: Mutex<Option<Engine>>,
-    /// One flag per shortcut slot, and one for the mouse button.
-    key_down: [AtomicBool; hotkey::SLOTS + 1],
+    /// One flag per shortcut slot.
+    key_down: [AtomicBool; hotkey::SLOTS],
     /// OpenRouter key. Held in memory only; the shell stores it encrypted and passes it in.
     api_key: Mutex<Option<String>>,
     downloads: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -157,6 +157,19 @@ impl App {
             .map_err(|_| "The shortcut service did not answer.".to_string())?
     }
 
+    /// Lets go of every shortcut while the interface records a new one, or takes them back.
+    /// Otherwise a key that is already a shortcut would start a dictation instead.
+    pub fn pause_shortcuts(&self, paused: bool) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        self.hotkey_tx
+            .lock()
+            .unwrap()
+            .send(HotkeyCmd::Pause(paused, tx))
+            .map_err(|_| "The shortcut service is not running.".to_string())?;
+        rx.recv_timeout(Duration::from_secs(3))
+            .map_err(|_| "The shortcut service did not answer.".to_string())
+    }
+
     pub fn set_api_key(&self, key: Option<String>) {
         *self.api_key.lock().unwrap() = key;
     }
@@ -203,14 +216,15 @@ impl App {
 
     pub fn save_settings(self: &Arc<Self>, mut new: Settings) -> Result<(), String> {
         let old = self.settings.lock().unwrap().clone();
-        if !matches!(new.mode.as_str(), "hold" | "toggle") {
-            new.mode = "hold".into();
-        }
-        if !matches!(new.mouse_mode.as_str(), "hold" | "toggle") {
-            new.mouse_mode = "hold".into();
-        }
-        if crate::mouse::parse(&new.mouse_button).is_none() {
-            new.mouse_button = "none".into();
+        for mode in [
+            &mut new.mode,
+            &mut new.typing_mode,
+            &mut new.rewrite_mode,
+            &mut new.typing_rewrite_mode,
+        ] {
+            if !matches!(mode.as_str(), "hold" | "toggle") {
+                *mode = "hold".into();
+            }
         }
         if !matches!(new.output.as_str(), "paste" | "type" | "copy") {
             new.output = "paste".into();
@@ -227,13 +241,13 @@ impl App {
         }
 
         let (want, have) = (new.shortcuts(), old.shortcuts());
-        let mut ids = Vec::new();
+        let mut triggers = Vec::new();
         for shortcut in want.iter().flatten() {
-            let id = hotkey::parse(shortcut)?.id();
-            if ids.contains(&id) {
-                return Err("Each shortcut must be different from the others.".into());
+            let trigger = hotkey::parse(shortcut)?;
+            if triggers.contains(&trigger) {
+                return Err("Another Sayso shortcut already uses that. Each one must be different.".into());
             }
-            ids.push(id);
+            triggers.push(trigger);
         }
         if want != have {
             // Free the optional shortcuts that are changing first, so swapping two never collides.
@@ -457,18 +471,7 @@ impl App {
     /// Called on the hotkey thread for every press and release.
     pub fn on_hotkey(self: &Arc<Self>, slot: usize, pressed: bool) {
         let kind = Kind::from_slot(slot);
-        let hold = {
-            let s = self.settings.lock().unwrap();
-            // Anything that writes while sound is still coming in is press-to-toggle: held
-            // modifier keys would turn the paste into a different shortcut.
-            match kind {
-                // A mouse button is not a modifier key, so it can be held either way.
-                _ if slot == hotkey::MOUSE => s.mouse_mode == "hold",
-                Kind::Dictate => s.mode == "hold" && s.timing != "live",
-                Kind::Rewrite => s.mode == "hold",
-                Kind::Capture => false,
-            }
-        };
+        let hold = self.settings.lock().unwrap().holds(slot);
         if pressed {
             // Ignore keyboard auto-repeat.
             if self.key_down[slot].swap(true, Ordering::SeqCst) {
@@ -789,13 +792,13 @@ impl App {
                 if settings.trailing_space && !better.ends_with('\n') {
                     better.push(' ');
                 }
-                paste::deliver(&better, &settings.output, settings.restore_clipboard)?;
+                paste::deliver(&better, settings.output_for(slot), settings.restore_clipboard)?;
                 self.remember(&better, duration_ms, true, transcript.cost + cost);
                 warn(Ok(true))
             }
             Err(e) => {
                 // Don't lose what was said: deliver the plain transcript and say why.
-                paste::deliver(&text, &settings.output, settings.restore_clipboard)?;
+                paste::deliver(&text, settings.output_for(slot), settings.restore_clipboard)?;
                 self.remember(&text, duration_ms, false, transcript.cost);
                 warn(Err(format!("{e} Your words were written without the rewrite.")))
             }

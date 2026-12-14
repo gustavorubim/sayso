@@ -85,6 +85,10 @@ pub(crate) fn dispatch(app: &Arc<App>, method: &str, params: Value) -> Result<Va
             app.save_settings(new)?;
             to_value(app.settings.lock().unwrap().clone())
         }
+        "pause_shortcuts" => {
+            app.pause_shortcuts(params.get("paused").and_then(Value::as_bool).unwrap_or(false))?;
+            Ok(Value::Null)
+        }
         "get_status" => to_value(app.status()),
         "list_models" => {
             let mut list = models::list(&app.models_dir(), &app.downloading());

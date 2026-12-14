@@ -61,8 +61,35 @@ fn press_paste(enigo: &mut Enigo) -> Result<(), String> {
     result
 }
 
+/// Waits for the person to let go of Ctrl, Shift, Alt and Win, which would turn what is written
+/// into shortcuts. A shortcut that stops on a press is still held down at that moment.
+#[cfg(windows)]
+fn wait_for_modifiers() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
+    let held = || {
+        [VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN]
+            .iter()
+            .any(|&vk| unsafe { GetAsyncKeyState(vk as i32) } < 0)
+    };
+    // Give up after a while: a key reported as stuck must not swallow the dictation.
+    for _ in 0..150 {
+        if !held() {
+            return;
+        }
+        sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(not(windows))]
+fn wait_for_modifiers() {}
+
 /// `output` is `paste`, `type`, `copy` (see `Settings::output`) or `keys` (see `keys.rs`).
 pub fn deliver(text: &str, output: &str, restore_clipboard: bool) -> Result<(), String> {
+    if output != "copy" {
+        wait_for_modifiers();
+    }
     match output {
         "copy" => copy(text),
         "keys" => crate::keys::type_text(text),
