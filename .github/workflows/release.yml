@@ -8,17 +8,18 @@ name: Release
 #
 # What gets published is what was tested. Each system builds its installers once, then the
 # app from that same build is started, checks itself, transcribes a recording and has its
-# engine stressed. Only if that passes are the installers uploaded.
+# engine stressed. The unit, audio and stress tests run at the same time. Only if all of it
+# passes is the draft made, so a release that fails leaves nothing behind on the Releases page.
 #
-# Run it by hand from the Actions tab for a rehearsal: everything above happens, nothing is
-# published, and the installers are kept as workflow artifacts for three days.
+# Run it by hand from the Actions tab for a rehearsal: everything above happens except making
+# the draft. The installers are kept as workflow artifacts for three days either way.
 
 on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
 
-# Read-only by default; the jobs that touch the release ask for write access themselves.
+# Read-only by default; only the job that makes the draft asks for write access.
 permissions:
   contents: read
 
@@ -30,21 +31,20 @@ jobs:
   # is left to the build job below, which runs it on the real installers.
   checks:
     name: Checks
+    needs: tag
     uses: ./.github/workflows/ci.yml
     with:
       skip-packaged-app: true
 
-  draft:
-    name: Create draft release
-    if: github.event_name == 'push'
-    needs: checks
+  # First of all, so that a wrong tag does not waste a build.
+  tag:
+    name: Check the tag
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Tag must match package.json
+        if: github.event_name == 'push'
         run: |
           version=$(node -p "require('./package.json').version")
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
@@ -53,25 +53,10 @@ jobs:
             exit 1
           fi
 
-      - name: Create the draft (skipped if it exists)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          prerelease=""
-          case "$GITHUB_REF_NAME" in
-            *-*) prerelease="--prerelease" ;;
-          esac
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME" $prerelease
-
   build:
     name: Build and test (${{ matrix.name }})
-    needs: [checks, draft]
-    # The draft job is skipped in a rehearsal; that must not skip the build.
-    if: ${{ !cancelled() && needs.checks.result == 'success' && (needs.draft.result == 'success' || needs.draft.result == 'skipped') }}
+    needs: tag
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -145,37 +130,57 @@ jobs:
       # The app that was just packaged, not a separate test build.
       - uses: ./.github/actions/test-packaged-app
 
-      - name: List what will be published
-        id: files
-        shell: bash
-        run: |
-          shopt -s nullglob
-          files=(dist/*.exe dist/*.exe.blockmap dist/*.dmg dist/*.dmg.blockmap dist/*.zip dist/*.zip.blockmap dist/*.AppImage dist/*.deb dist/latest*.yml)
-          if [ ${#files[@]} -lt 2 ]; then
-            echo "Expected installers and update metadata in dist/, found: ${files[*]}"
-            exit 1
-          fi
-          printf '%s\n' "${files[@]}"
-          { echo 'list<<EOF'; printf '%s\n' "${files[@]}"; echo 'EOF'; } >> "$GITHUB_OUTPUT"
-
-      - name: Upload to the draft release
-        if: github.event_name == 'push'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FILES: ${{ steps.files.outputs.list }}
-        run: |
-          # (No `mapfile`: the macOS runner's bash is too old for it.)
-          files=()
-          while IFS= read -r file; do
-            [ -n "$file" ] && files+=("$file")
-          done <<< "$FILES"
-          gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
-
-      - name: Keep the installers (rehearsal)
-        if: github.event_name != 'push'
+      - name: Keep the installers for the draft
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: rehearsal-${{ runner.os }}
-          path: ${{ steps.files.outputs.list }}
+          name: installers-${{ runner.os }}
+          path: |
+            dist/*.exe
+            dist/*.exe.blockmap
+            dist/*.dmg
+            dist/*.dmg.blockmap
+            dist/*.zip
+            dist/*.zip.blockmap
+            dist/*.AppImage
+            dist/*.deb
+            dist/latest*.yml
+          if-no-files-found: error
+          compression-level: 0 # installers are compressed already
+          overwrite: true # when a failed job is run again
           retention-days: 3
+
+  draft:
+    name: Create draft release
+    needs: [checks, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read # to fetch the installers
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Fetch the installers
+        run: gh run download "$GITHUB_RUN_ID" --pattern 'installers-*' --dir installers
+
+      - name: Every system must have its installer and update file
+        run: |
+          find installers -type f -printf '%f  %s bytes\n' | sort
+          for wanted in '*-setup.exe' '*.dmg' '*-mac-*.zip' '*.AppImage' '*.deb' latest.yml latest-mac.yml latest-linux.yml; do
+            if [ "$(find installers -type f -name "$wanted" -size +0 | wc -l)" -ne 1 ]; then
+              echo "Expected exactly one $wanted."
+              exit 1
+            fi
+          done
+
+      # Running this again adds to the draft that is already there.
+      - name: Create the draft release
+        if: github.event_name == 'push'
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in
+            *-*) prerelease="--prerelease" ;;
+          esac
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME" $prerelease
+          find installers -type f -print0 | xargs -0 gh release upload "$GITHUB_REF_NAME" --clobber

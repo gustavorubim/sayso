@@ -181,10 +181,10 @@ Maintainers cut releases; the pipeline does the building.
 2. Move the "Unreleased" notes in `CHANGELOG.md` under a `0.2.0` heading.
 3. Open a pull request titled `chore: release 0.2.0` and merge it.
 4. Tag the merge commit: `git tag v0.2.0 && git push origin v0.2.0`.
-5. The **Release** workflow first runs the unit, audio and stress tests on the tagged commit. Then each system
+5. The **Release** workflow runs the unit, audio and stress tests on the tagged commit. At the same time, each system
    builds its installers once, and the app from that same build is started, checks itself, transcribes a
-   recording and has its engine stressed. Only installers that passed are attached to a draft release with
-   generated notes, so what is published is what was tested.
+   recording and has its engine stressed. Only when all of it has passed are the installers attached to a draft
+   release with generated notes, so what is published is what was tested.
 6. Try an installer, edit the notes if needed, and publish the draft.
 
 ### Rehearsing a release
