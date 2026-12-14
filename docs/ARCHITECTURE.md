@@ -44,6 +44,10 @@ Variations on this path:
   rewrite, and computer audio. Any slot can hold keys or, on Windows, a mouse button, which `mouse.rs` watches with a
   low-level hook that exists only while one is in use. While the interface records a new shortcut it sends
   `pause_shortcuts`, so keys that are already taken reach the window. A pause ends by itself after a minute.
+- **Programs that take every key** (Windows). A registered shortcut is silent while another program keeps all keys with
+  a keyboard hook. `keyboard.rs` therefore also watches the shortcut keys with a hook of its own and renews it twice a
+  second, because the newest hook is asked first. It compares each key with the shortcuts and passes on everything
+  else; nothing typed is kept.
 - **Typing shortcuts.** In step 6, `keys.rs` types the text key by key instead of pasting it.
 - **Computer audio.** This shortcut records the default output device (a WASAPI loopback on Windows)
   through the same live path. Audio is streamed to the worker and dropped, so memory stays flat on long calls.

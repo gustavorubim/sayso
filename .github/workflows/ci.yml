@@ -87,6 +87,12 @@ jobs:
       - name: Test
         run: cargo test --manifest-path core/Cargo.toml
 
+      # Presses real (simulated) keys and mouse buttons, also while a stand-in for another
+      # program takes every key. Version 0.7.0 did not hear its shortcuts behind such a program.
+      - name: Shortcut regression tests
+        if: runner.os == 'Windows'
+        run: cargo test --manifest-path core/Cargo.toml on_a_desktop -- --ignored --test-threads=1
+
   # Real recordings through real speech models: accuracy, short recordings, long recordings,
   # other sample rates, silence, and writing as you speak. This is what catches a change that
   # makes dictation worse while every unit test still passes. See core/src/audio_tests.rs.

@@ -14,6 +14,7 @@ mod download;
 mod engine;
 mod history;
 mod hotkey;
+mod keyboard;
 mod keys;
 mod models;
 mod mouse;

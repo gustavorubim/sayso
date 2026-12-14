@@ -232,11 +232,11 @@ mod tests {
     }
 
     /// Presses a real (simulated) button, so it needs a desktop session:
-    /// `cargo test real_button -- --ignored`
+    /// `cargo test on_a_desktop -- --ignored --test-threads=1`
     #[cfg(windows)]
     #[test]
     #[ignore]
-    fn a_real_button_press_arrives() {
+    fn real_button_presses_arrive_on_a_desktop() {
         use enigo::{Button as Key, Direction, Enigo, Mouse, Settings};
         use std::time::Duration;
 

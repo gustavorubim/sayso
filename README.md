@@ -182,6 +182,8 @@ the rewrite shortcuts are not affected because they write at the end.
 - **Rewrite replies are not trusted.** Before a reply is written at your cursor, control characters are removed, it
   may not add line breaks you did not dictate, and a reply far longer than what you said is discarded.
 - **Dictations are kept out of clipboard history** and cloud clipboard sync.
+- **What you type stays yours.** To hear your shortcuts in front of every program, Sayso checks each key press on
+  Windows against them. It does not keep or send any of it.
 - **The interface is locked down.** It runs sandboxed, cannot navigate away from the app, and can call only a fixed
   list of engine functions; it cannot start a recording by itself.
 
