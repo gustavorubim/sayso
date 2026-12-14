@@ -101,8 +101,14 @@ jobs:
   # and not on smaller Whisper models. Recognition does not depend on the operating system,
   # so this runs on Linux only; the smoke test covers each system's packaged engine.
   audio:
-    name: Audio tests
+    name: ${{ matrix.tests }}
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      # The stress tests are slow, so they do not run on pull requests, and they are split
+      # over two machines that take about equally long.
+      matrix:
+        tests: ${{ fromJSON(github.event_name == 'pull_request' && '["Audio tests"]' || '["Audio tests","Stress tests 1","Stress tests 2"]') }}
     env:
       SAYSO_TEST_DATA: ${{ github.workspace }}/.speech-models
       SAYSO_TEST_MODELS: canary-180m-flash,whisper-large-v3-turbo
@@ -124,13 +130,24 @@ jobs:
           canary-180m-flash whisper-large-v3-turbo
 
       - name: Audio regression tests
+        if: matrix.tests == 'Audio tests'
         run: cargo test --manifest-path core/Cargo.toml audio_tests -- --ignored --test-threads=1 --nocapture
 
       # Hundreds of dictations in a row, model switching, ten-minute recordings, hostile
-      # input. Slow, so not on pull requests. See core/src/stress_tests.rs.
+      # input. See core/src/stress_tests.rs. The first machine runs the tests named here and
+      # the second runs all others, so a new or renamed test always runs somewhere.
       - name: Stress tests
-        if: github.event_name != 'pull_request'
-        run: cargo test --manifest-path core/Cargo.toml stress_tests -- --ignored --test-threads=1 --nocapture
+        if: startsWith(matrix.tests, 'Stress tests')
+        shell: bash
+        run: |
+          first=(stress_tests::hundreds_of_dictations stress_tests::a_ten_minute_recording)
+          if [ "${{ matrix.tests }}" = "Stress tests 1" ]; then
+            which=("${first[@]}")
+          else
+            which=(stress_tests)
+            for name in "${first[@]}"; do which+=(--skip "$name"); done
+          fi
+          cargo test --manifest-path core/Cargo.toml -- "${which[@]}" --ignored --test-threads=1 --nocapture
 
   # Builds the app the way a release does, starts it, and has it check itself: the engine
   # runs, every screen opens, the icons are there, a recording is transcribed. Then the engine
