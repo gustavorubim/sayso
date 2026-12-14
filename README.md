@@ -2,7 +2,7 @@
 
 # Sayso
 
-Hold a keyboard shortcut, speak, let go — your words are typed wherever the cursor is. Email, chat, documents, code
+Hold a keyboard shortcut, speak, let go — your words appear wherever the cursor is. Email, chat, documents, code
 editors: any app.
 
 Speech recognition runs on your computer with open models you choose and download from
@@ -16,15 +16,67 @@ Runs on Windows, macOS (Apple silicon) and Linux.
 
 While you speak, a small indicator at the bottom of the screen shows your voice level:
 
-![The listening indicator](docs/images/indicator.png)
+<p align="center"><img src="docs/images/indicator.png" width="380" alt="The listening indicator, with bars that follow your voice"></p>
+
+**New here?** [Install it](#install), pick a model under **Speech models**, click into any text field, hold
+`Ctrl+Shift+Space` (`⌥ Space` on macOS) and talk. Then see [which shortcut to use when](#paste-type-and-rewrite).
+
+## Paste, Type and Rewrite
+
+There are four ways to dictate, and each can have its own shortcut. Two questions decide which one to use: how the
+text gets into the app, and whether it should be tidied first.
+
+| | Writes what you said | Tidies it first |
+| --- | --- | --- |
+| **All at once** | **Paste** | **Paste + rewrite** |
+| **Key by key** | **Type** | **Type + rewrite** |
+
+![The four shortcuts under Settings, each with its own keys or mouse button](docs/images/shortcuts.png)
+
+### Paste or Type?
+
+**Use Paste unless it does not work.** It is faster and copies your text exactly. Switch to **Type** when
+nothing appears after you dictate, or when an app or a form does not allow pasting.
+
+| | Paste | Type |
+| --- | --- | --- |
+| How it works | Puts the text on the clipboard for a moment and presses `Ctrl+V` (`⌘V` on macOS) | Enters the text as typing. On Windows it presses the real keys, one after another |
+| Speed | Instant, at any length | A short sentence is quick; a long paragraph takes a few seconds |
+| Works in | Nearly every app | Also in apps that block or ignore pasting |
+| Your clipboard | Text you had copied is put back. A copied picture or file cannot be, so copy it again | Not touched |
+| Accents and symbols | Kept exactly | On Windows, those your keyboard has no key for become the nearest plain one: `é` → `e`, `—` → `-` |
+| "New line" | A line break inside the text | The Enter key, which sends the message in many chat apps |
+
+While Sayso types, leave the cursor where it is: the keys go to whichever window is in front.
+
+Only **Paste** is ready from the start. To add **Type**, open **Settings**, click **Set** on the Type card and press
+the keys you want, or a mouse button on Windows.
+
+### As spoken or rewritten?
+
+**Paste** and **Type** write what you said. The two **+ rewrite** shortcuts send the text to a language model first,
+which fixes typos and removes false starts. For example:
+
+> **You say:** so um i was thinking we could maybe meet on on thursday instead if thats ok with every one
+>
+> **It writes something like:** Could we meet on Thursday instead, if that works for everyone?
+
+That takes a moment longer and needs your own OpenRouter key. See
+[Rewrite with a language model](#rewrite-with-a-language-model).
+
+### Hold or press?
+
+Each shortcut has its own choice:
+
+- **Hold to talk:** hold it, speak, let go. Best for a sentence or two.
+- **Press on/off:** press once to start and again to stop. Best for longer dictation.
 
 ## Features
 
 - **Four global shortcuts.** Paste your words or type them key by key, as spoken or tidied by a language model. Set
   only the ones you want. Each has its own keys, or a spare mouse button on Windows, and its own choice between holding
   to talk and pressing to start and stop.
-- **Text lands at the cursor.** Pasted in one go (your clipboard is put back afterwards), typed out key by key for
-  apps that block pasting, or just copied.
+- **Text lands at the cursor.** [Pasted in one go or typed key by key](#paste-or-type), or just copied.
 - **Write as you speak.** Optionally, each sentence is typed as soon as you pause, while you keep talking, instead of
   everything arriving at the end.
 - **Choose your model.** Ten speech models in a dropdown; picking one downloads it from Hugging Face with progress,
@@ -93,6 +145,8 @@ most accurate transcription models on OpenRouter, by word error rate on the
 - If the cloud cannot be reached, or the key is refused, a model on this computer writes your words instead, if you
   have downloaded one, and Sayso tells you why.
 
+![Cloud models with their accuracy and price, and what they have cost so far](docs/images/cloud.png)
+
 ## Performance
 
 Every model was scored on the same 300 recordings of deliberately difficult English speech (42 minutes, 7,019
@@ -147,10 +201,13 @@ it (`Ctrl+Shift+Alt+Space` by default, `⌥⇧ Space` on macOS), the other types
 
 ## Settings
 
-Set the four shortcuts, choose whether text is written after you finish or as you speak, pick a microphone, and choose
-how text is delivered.
+Besides the [four shortcuts](#paste-type-and-rewrite), you can choose whether text is written after you finish or as
+you speak, pick a microphone, and have Sayso start when you log in.
 
-![The settings screen](docs/images/settings.png)
+![More settings: computer audio, microphone, output and the listening indicator](docs/images/settings.png)
+
+**Deliver text by** changes what the two Paste shortcuts and computer audio do: paste, insert the text as typed
+characters, or only copy it so you can paste it yourself. The two Type shortcuts always type.
 
 A shortcut can be any key held with Ctrl, Alt or Win, or a key nobody types with on its own: F1 to F24, Pause, Insert,
 or a media key. On Windows it can also be the wheel button or a side button of the mouse.
@@ -158,6 +215,7 @@ or a media key. On Windows it can also be the wheel button or a side button of t
 **Programmable keypads** work when each key is set to send something Sayso can tell apart from typing. F13 to F24 are
 ideal, because no ordinary keyboard has them. Out of the box many keypads send plain letters, which Sayso refuses,
 since that letter would stop working on your main keyboard too. Change them in the software that came with the keypad.
+A keypad with four keys fits well: one for each way to dictate.
 
 **Computer audio** (off by default, `Ctrl+Shift+Alt+H`) transcribes what your default sound output is playing
 rather than the microphone, so on a call it writes the other people, not you. It works on Windows, and on Linux
