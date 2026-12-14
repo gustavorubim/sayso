@@ -3,6 +3,13 @@
 Notable changes to Sayso. The format follows [Keep a Changelog](https://keepachangelog.com), and versions
 follow [Semantic Versioning](https://semver.org).
 
+## 0.7.1
+
+### Fixed
+
+- On Windows, keyboard shortcuts did nothing, and the listening indicator did not appear, while a program that takes
+  every key for itself was in front. Sayso now hears its shortcuts there too, and keeps them from that program
+
 ## 0.7.0
 
 ### Added

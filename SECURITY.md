@@ -17,6 +17,9 @@ Only the latest release receives security fixes.
 
 Sayso listens for a global shortcut, records from the microphone while that shortcut is active, reads and
 writes the clipboard, and sends keystrokes to the focused application. It connects to the network to download
-models from Hugging Face and to check GitHub Releases for updates. If you turn on the rewrite shortcut, the text of
-those dictations is sent to OpenRouter with your API key; audio is never sent. Reports about any behaviour beyond this are
-especially welcome.
+models from Hugging Face and to check GitHub Releases for updates. If you use a rewrite shortcut, the text of
+those dictations is sent to OpenRouter with your API key. Audio is sent there only if you choose a cloud speech model.
+
+On Windows, Sayso uses a keyboard hook (`core/src/keyboard.rs`) so that its shortcuts also work in front of programs that
+take every key. The hook compares each key with the shortcuts and passes on the rest. It does not keep, log or send what
+you type. Reports about any behaviour beyond this are especially welcome.

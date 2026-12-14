@@ -1,6 +1,7 @@
+import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { type BrowserWindow, app, nativeImage } from 'electron'
-import type { ModelInfo, Settings } from '../shared/types'
+import { type BrowserWindow, app, nativeImage, screen } from 'electron'
+import type { ModelInfo, Settings, Status } from '../shared/types'
 import type { Core } from './core'
 
 // A self-check of the packaged app, run by CI (scripts/smoke-test.mjs).
@@ -34,6 +35,15 @@ async function waitFor(win: BrowserWindow, script: string, timeoutMs = 20_000): 
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
   return false
+}
+
+/** Presses and releases F24 the way a keyboard would, for whichever program is listening. */
+function pressF24(): void {
+  const script = `
+    Add-Type -Name Keys -Namespace Smoke -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);'
+    [Smoke.Keys]::keybd_event(0x87, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100
+    [Smoke.Keys]::keybd_event(0x87, 0, 2, [UIntPtr]::Zero)`
+  spawn('powershell', ['-NoProfile', '-Command', script], { windowsHide: true, stdio: 'ignore' })
 }
 
 export async function runSmokeTest({ core, mainWindow, overlay, iconPaths }: Context): Promise<void> {
@@ -80,6 +90,48 @@ export async function runSmokeTest({ core, mainWindow, overlay, iconPaths }: Con
             return true
           })()`
         )
+    ],
+    [
+      // Showing it must not depend on the main window, which is usually closed to the tray.
+      'the listening indicator appears while the main window is hidden',
+      async () => {
+        mainWindow.hide()
+        const says = (text: string): Promise<boolean> =>
+          waitFor(overlay, `document.querySelector('.pill')?.textContent === '${text}'`, 5_000)
+        // Only the announcement is made up, so the microphone stays off.
+        core.emit('event', 'status', { phase: 'recording' } satisfies Status)
+        if (!overlay.isVisible()) return 'it was not shown when a recording started'
+        if (!overlay.isAlwaysOnTop()) return 'other windows can cover it'
+        if (!(await says('Listening'))) return 'it was shown, but empty'
+        const { x, y, width, height } = overlay.getBounds()
+        const area = screen.getDisplayNearestPoint({ x, y }).workArea
+        const inside =
+          x >= area.x && y >= area.y && x + width <= area.x + area.width && y + height <= area.y + area.height
+        if (!inside) return `it was shown outside the screen, at ${x},${y}`
+        core.emit('event', 'status', { phase: 'idle' } satisfies Status)
+        return !overlay.isVisible() || 'it stayed after the recording ended'
+      }
+    ],
+    [
+      'a shortcut works while the main window is hidden',
+      async () => {
+        if (process.platform !== 'win32') return 'skipped: keys are only simulated on Windows'
+        mainWindow.hide()
+        const settings = await core.call<Settings>('get_settings')
+        // Without a model the engine answers the shortcut with an error instead of recording.
+        await core.call('save_settings', { ...settings, model_id: null, shortcut: 'F24' })
+        const answered = new Promise<boolean>((resolve) => {
+          core.on('event', (event: string, payload: unknown) => {
+            if (event === 'status' && (payload as Status).phase === 'error') resolve(true)
+          })
+          setTimeout(() => resolve(false), 15_000)
+        })
+        pressF24()
+        const arrived = await answered
+        await core.call('save_settings', settings)
+        if (!arrived) return 'the key press never reached the engine'
+        return overlay.isVisible() || 'the engine answered, but the indicator was not shown'
+      }
     ],
     [
       'the packaged engine transcribes a recording',

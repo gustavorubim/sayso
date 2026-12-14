@@ -15,6 +15,7 @@ use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 use crate::app::App;
+use crate::keyboard;
 use crate::mouse::{self, Button};
 use crate::rpc;
 
@@ -69,13 +70,55 @@ pub fn parse(shortcut: &str) -> Result<Trigger, String> {
 
 struct Registered {
     manager: Option<GlobalHotKeyManager>,
+    /// Hears the same keys when another program keeps them from `manager`.
+    keyboard: keyboard::Watcher,
+    key_events: Receiver<(u32, bool)>,
     mouse: mouse::Watcher,
+    mouse_events: Receiver<(Button, bool)>,
     slots: [Option<Trigger>; SLOTS],
     /// While paused, when to stop waiting and take the shortcuts back.
     paused_until: Option<Instant>,
 }
 
 impl Registered {
+    fn new() -> Self {
+        let manager = match GlobalHotKeyManager::new() {
+            Ok(m) => Some(m),
+            Err(e) => {
+                eprintln!("global hotkeys unavailable: {e}");
+                None
+            }
+        };
+        let (key_tx, key_events) = std::sync::mpsc::channel();
+        let (mouse_tx, mouse_events) = std::sync::mpsc::channel();
+        Self {
+            manager,
+            keyboard: keyboard::Watcher::new(key_tx),
+            key_events,
+            mouse: mouse::Watcher::new(mouse_tx),
+            mouse_events,
+            slots: [None; SLOTS],
+            paused_until: None,
+        }
+    }
+
+    /// What was pressed (`true`) and released since the last call, by slot.
+    fn take_events(&self) -> Vec<(usize, bool)> {
+        let key = |id: u32| self.slot_of(|t| matches!(t, Trigger::Key(k) if k.id() == id));
+        let button = |b: Button| self.slot_of(|t| *t == Trigger::Mouse(b));
+        let mut events = Vec::new();
+        for (b, pressed) in self.mouse_events.try_iter() {
+            events.extend(button(b).map(|slot| (slot, pressed)));
+        }
+        for (id, pressed) in self.key_events.try_iter() {
+            events.extend(key(id).map(|slot| (slot, pressed)));
+        }
+        for event in GlobalHotKeyEvent::receiver().try_iter() {
+            events.extend(key(event.id).map(|slot| (slot, event.state == HotKeyState::Pressed)));
+        }
+        events
+    }
+
     fn set(&mut self, slot: usize, shortcut: Option<&str>) -> Result<(), String> {
         self.resume();
         let wanted = shortcut.map(parse).transpose()?;
@@ -95,6 +138,7 @@ impl Registered {
         if let Some(Trigger::Key(hotkey)) = old {
             self.unregister(hotkey);
         }
+        self.watch_keyboard();
         Ok(())
     }
 
@@ -110,6 +154,14 @@ impl Registered {
         if let Some(manager) = &self.manager {
             let _ = manager.unregister(hotkey);
         }
+    }
+
+    fn watch_keyboard(&mut self) {
+        let keys = self.slots.iter().filter_map(|t| match t {
+            Some(Trigger::Key(hotkey)) => Some(*hotkey),
+            _ => None,
+        });
+        self.keyboard.watch(keys.collect());
     }
 
     fn watch_mouse(&mut self) -> Result<(), String> {
@@ -129,6 +181,7 @@ impl Registered {
                 self.unregister(hotkey);
             }
         }
+        self.keyboard.watch(Vec::new());
         let _ = self.mouse.watch(Vec::new());
     }
 
@@ -143,6 +196,7 @@ impl Registered {
                 }
             }
         }
+        self.watch_keyboard();
         if let Err(e) = self.watch_mouse() {
             rpc::emit("hotkey-error", e);
         }
@@ -154,21 +208,7 @@ impl Registered {
 }
 
 pub fn run(app: Arc<App>, commands: Receiver<HotkeyCmd>) -> ! {
-    let manager = match GlobalHotKeyManager::new() {
-        Ok(m) => Some(m),
-        Err(e) => {
-            eprintln!("global hotkeys unavailable: {e}");
-            None
-        }
-    };
-    let (mouse_tx, mouse_events) = std::sync::mpsc::channel();
-    let mut registered = Registered {
-        manager,
-        mouse: mouse::Watcher::new(mouse_tx),
-        slots: [None; SLOTS],
-        paused_until: None,
-    };
-
+    let mut registered = Registered::new();
     let shortcuts = app.settings.lock().unwrap().shortcuts();
     for (slot, shortcut) in shortcuts.into_iter().enumerate() {
         if let Some(shortcut) = shortcut {
@@ -178,22 +218,11 @@ pub fn run(app: Arc<App>, commands: Receiver<HotkeyCmd>) -> ! {
         }
     }
 
-    let events = GlobalHotKeyEvent::receiver();
     loop {
         pump();
-
-        while let Ok((button, pressed)) = mouse_events.try_recv() {
-            if let Some(slot) = registered.slot_of(|t| *t == Trigger::Mouse(button)) {
-                app.on_hotkey(slot, pressed);
-            }
+        for (slot, pressed) in registered.take_events() {
+            app.on_hotkey(slot, pressed);
         }
-        while let Ok(event) = events.try_recv() {
-            let same = |t: &Trigger| matches!(t, Trigger::Key(k) if k.id() == event.id);
-            if let Some(slot) = registered.slot_of(same) {
-                app.on_hotkey(slot, event.state == HotKeyState::Pressed);
-            }
-        }
-
         if registered.paused_until.is_some_and(|end| Instant::now() >= end) {
             registered.resume();
         }
@@ -293,5 +322,126 @@ mod tests {
         assert!(!same("Ctrl+Shift+Space", "Ctrl+Alt+Space"));
         assert!(!same("MouseBack", "MouseForward"));
         assert!(!same("MouseBack", "BrowserBack"));
+    }
+
+    /// Some programs take every key while they are in front, and Windows then keeps quiet about
+    /// registered shortcuts. Version 0.7.0 went deaf behind them.
+    ///
+    /// Presses a real (simulated) F24, so it needs a desktop session. CI runs it on Windows:
+    /// `cargo test on_a_desktop -- --ignored --test-threads=1`
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn shortcuts_work_behind_a_program_that_takes_every_key_on_a_desktop() {
+        use greedy::{press, Greedy};
+
+        crate::rpc::set_quiet(true);
+        let mut registered = Registered::new();
+        registered.set(TYPE_REWRITE, Some("F24")).unwrap();
+        let events = |registered: &Registered| {
+            let mut seen = Vec::new();
+            let end = Instant::now() + Duration::from_millis(400);
+            while Instant::now() < end {
+                pump();
+                seen.extend(registered.take_events());
+            }
+            seen
+        };
+        let (down, up) = ((TYPE_REWRITE, true), (TYPE_REWRITE, false));
+
+        // Registered with Windows only, the shortcut is lost. This is what the test is about: if
+        // it ever fails here, the stand-in no longer behaves like such a program.
+        registered.keyboard.watch(Vec::new());
+        let other = Greedy::start();
+        press(true);
+        press(false);
+        assert_eq!(events(&registered), [], "the stand-in should have taken the key");
+        assert_eq!(other.taken(), 2);
+        drop(other);
+
+        registered.watch_keyboard();
+        press(true);
+        assert_eq!(events(&registered), [down], "nothing in the way");
+        press(false);
+        assert_eq!(events(&registered), [up], "nothing in the way");
+
+        // The other program comes to the front and is now asked first.
+        let other = Greedy::start();
+        std::thread::sleep(Duration::from_millis(1200));
+        press(true);
+        assert_eq!(events(&registered), [down], "behind a program that takes every key");
+        press(false);
+        assert_eq!(events(&registered), [up], "behind a program that takes every key");
+        assert_eq!(other.taken(), 0, "the shortcut also reached the other program");
+
+        // While a new shortcut is recorded, the key must reach the window instead.
+        registered.pause();
+        press(true);
+        press(false);
+        assert_eq!(events(&registered), [], "paused");
+        assert_eq!(other.taken(), 2, "paused");
+        registered.resume();
+        press(true);
+        press(false);
+        assert_eq!(events(&registered), [down, up], "resumed");
+    }
+
+    /// Stands in for a program that takes every key. It takes only F24, so that running the
+    /// tests does not get in anyone's way.
+    #[cfg(windows)]
+    mod greedy {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_F24};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT,
+            MSG, WH_KEYBOARD_LL, WM_QUIT,
+        };
+
+        static TAKEN: AtomicUsize = AtomicUsize::new(0);
+
+        pub struct Greedy(u32);
+
+        impl Greedy {
+            pub fn start() -> Self {
+                TAKEN.store(0, Ordering::SeqCst);
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || unsafe {
+                    let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(take), GetModuleHandleW(std::ptr::null()), 0);
+                    assert!(!hook.is_null());
+                    tx.send(GetCurrentThreadId()).unwrap();
+                    let mut msg: MSG = std::mem::zeroed();
+                    while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {}
+                    UnhookWindowsHookEx(hook);
+                });
+                Self(rx.recv().unwrap())
+            }
+
+            pub fn taken(&self) -> usize {
+                TAKEN.load(Ordering::SeqCst)
+            }
+        }
+
+        impl Drop for Greedy {
+            fn drop(&mut self) {
+                unsafe { PostThreadMessageW(self.0, WM_QUIT, 0, 0) };
+            }
+        }
+
+        unsafe extern "system" fn take(code: i32, message: WPARAM, data: LPARAM) -> LRESULT {
+            if code == 0 && (*(data as *const KBDLLHOOKSTRUCT)).vkCode == VK_F24 as u32 {
+                TAKEN.fetch_add(1, Ordering::SeqCst);
+                return 1;
+            }
+            CallNextHookEx(std::ptr::null_mut(), code, message, data)
+        }
+
+        pub fn press(down: bool) {
+            unsafe { keybd_event(VK_F24 as u8, 0, if down { 0 } else { KEYEVENTF_KEYUP }, 0) };
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 }
