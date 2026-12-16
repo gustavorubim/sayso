@@ -13,8 +13,8 @@ use crate::rpc;
 pub const SAMPLE_RATE: u32 = 16_000;
 /// Hard stop so a forgotten toggle cannot fill memory.
 const MAX_SECONDS: u64 = 15 * 60;
-/// Computer audio is streamed, not buffered, so a long call or video is fine.
-const MAX_CAPTURE_SECONDS: u64 = 4 * 60 * 60;
+/// Audio that is written down while it comes in is not buffered, so a long call is fine.
+const MAX_LIVE_SECONDS: u64 = 4 * 60 * 60;
 
 /// What to record.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,21 +30,36 @@ type Capture = (cpal::Stream, Arc<Mutex<Vec<f32>>>, u32);
 
 pub struct Recorder {
     stop: Arc<AtomicBool>,
-    handle: JoinHandle<Result<Vec<f32>, String>>,
+    handle: JoinHandle<Result<Recording, String>>,
+    /// The chosen microphone, if it was not there and the default one is used instead.
+    pub missing: Option<String>,
+}
+
+pub struct Recording {
+    /// 16 kHz mono. Empty when the audio was handed over while recording.
+    pub samples: Vec<f32>,
+    /// Why it ended, unless it was stopped from outside.
+    pub ended: Option<String>,
 }
 
 impl Recorder {
-    /// A recording with nothing in it, for tests.
+    /// A finished recording, for tests.
     #[cfg(test)]
-    pub fn silent() -> Self {
+    pub fn fake(samples: Vec<f32>, ended: Option<String>) -> Self {
         Self {
             stop: Arc::default(),
-            handle: std::thread::spawn(|| Ok(Vec::new())),
+            handle: std::thread::spawn(|| Ok(Recording { samples, ended })),
+            missing: None,
         }
     }
 
-    /// Stops capture and returns the recording at 16 kHz mono.
-    pub fn finish(self) -> Result<Vec<f32>, String> {
+    /// Set once the recording is being stopped.
+    pub fn stopping(&self) -> Arc<AtomicBool> {
+        self.stop.clone()
+    }
+
+    /// Stops capture and returns the recording.
+    pub fn finish(self) -> Result<Recording, String> {
         self.stop.store(true, Ordering::SeqCst);
         self.handle.join().map_err(|_| "The audio thread crashed".to_string())?
     }
@@ -58,18 +73,21 @@ pub fn input_devices() -> Vec<String> {
     }
 }
 
-fn pick_device(name: Option<&str>) -> Result<cpal::Device, String> {
+/// The microphone called `name`, or the default one. Also returns `name` if it is not there.
+fn pick_device(name: Option<&str>) -> Result<(cpal::Device, Option<String>), String> {
     let host = cpal::default_host();
     if let Some(name) = name {
         if let Ok(mut devices) = host.input_devices() {
             if let Some(d) = devices.find(|d| d.name().map(|n| n == name).unwrap_or(false)) {
-                return Ok(d);
+                return Ok((d, None));
             }
         }
         eprintln!("input device '{name}' not found, using the default");
     }
-    host.default_input_device()
-        .ok_or_else(|| "No microphone found. Plug one in or check your sound settings.".to_string())
+    let device = host
+        .default_input_device()
+        .ok_or("No microphone found. Plug one in or check your sound settings.")?;
+    Ok((device, name.map(str::to_string)))
 }
 
 /// The device and format for recording what the computer plays.
@@ -105,12 +123,14 @@ fn build_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     buffer: Arc<Mutex<Vec<f32>>>,
+    lost: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: SizedSample + Send + 'static,
     f32: FromSample<T>,
 {
     let channels = config.channels.max(1) as usize;
+    let mut reported = false;
     device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
@@ -120,7 +140,15 @@ where
                 buf.push(sum / frame.len() as f32);
             }
         },
-        |err| eprintln!("audio stream error: {err}"),
+        move |err| {
+            // Once per recording is enough: some drivers repeat an error many times a second.
+            if !std::mem::replace(&mut reported, true) {
+                eprintln!("audio stream error: {err}");
+            }
+            if matches!(err, cpal::StreamError::DeviceNotAvailable) {
+                lost.store(true, Ordering::SeqCst);
+            }
+        },
         None,
     )
 }
@@ -128,18 +156,26 @@ where
 /// Starts recording. Returns once the device is actually capturing.
 ///
 /// With `live`, 16 kHz audio is also sent down the channel every 50 ms while recording; the
-/// channel closes when the recording ends.
-pub fn start(source: Source, live: Option<mpsc::Sender<Vec<f32>>>) -> Result<Recorder, String> {
+/// channel closes when the recording ends. If it ends by itself, because it got too long or the
+/// device went away, `on_end` is called; it must not wait for the recording.
+pub fn start(
+    source: Source,
+    live: Option<mpsc::Sender<Vec<f32>>>,
+    on_end: impl FnOnce() + Send + 'static,
+) -> Result<Recorder, String> {
     let stop = Arc::new(AtomicBool::new(false));
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+    let lost = Arc::new(AtomicBool::new(false));
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<Option<String>, String>>();
 
     let stop_flag = stop.clone();
-    let handle = std::thread::spawn(move || -> Result<Vec<f32>, String> {
+    let handle = std::thread::spawn(move || -> Result<Recording, String> {
         // The stream is created, used and dropped on this thread: it is not `Send` everywhere.
-        let setup = || -> Result<Capture, String> {
+        let mut missing = None;
+        let mut setup = || -> Result<Capture, String> {
             let (device, supported) = match &source {
                 Source::Microphone(name) => {
-                    let device = pick_device(name.as_deref())?;
+                    let (device, not_found) = pick_device(name.as_deref())?;
+                    missing = not_found;
                     let supported = device
                         .default_input_config()
                         .map_err(|e| format!("Could not open the microphone: {e}"))?;
@@ -152,11 +188,11 @@ pub fn start(source: Source, live: Option<mpsc::Sender<Vec<f32>>>) -> Result<Rec
             let rate = config.sample_rate.0;
             let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(rate as usize * 30)));
             let stream = match format {
-                cpal::SampleFormat::F32 => build_stream::<f32>(&device, &config, buffer.clone()),
-                cpal::SampleFormat::I16 => build_stream::<i16>(&device, &config, buffer.clone()),
-                cpal::SampleFormat::U16 => build_stream::<u16>(&device, &config, buffer.clone()),
-                cpal::SampleFormat::I32 => build_stream::<i32>(&device, &config, buffer.clone()),
-                cpal::SampleFormat::U8 => build_stream::<u8>(&device, &config, buffer.clone()),
+                cpal::SampleFormat::F32 => build_stream::<f32>(&device, &config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::I16 => build_stream::<i16>(&device, &config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::U16 => build_stream::<u16>(&device, &config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::I32 => build_stream::<i32>(&device, &config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::U8 => build_stream::<u8>(&device, &config, buffer.clone(), lost.clone()),
                 other => return Err(format!("Unsupported microphone sample format: {other:?}")),
             }
             .map_err(|e| format!("Could not open the microphone: {e}"))?;
@@ -168,7 +204,7 @@ pub fn start(source: Source, live: Option<mpsc::Sender<Vec<f32>>>) -> Result<Rec
 
         let (stream, buffer, rate) = match setup() {
             Ok(v) => {
-                let _ = ready_tx.send(Ok(()));
+                let _ = ready_tx.send(Ok(missing));
                 v
             }
             Err(e) => {
@@ -198,12 +234,25 @@ pub fn start(source: Source, live: Option<mpsc::Sender<Vec<f32>>>) -> Result<Rec
             };
             let _ = tx.send(chunk);
         };
-        let limit = if source == Source::SystemAudio {
-            MAX_CAPTURE_SECONDS
-        } else {
-            MAX_SECONDS
-        };
-        while !stop_flag.load(Ordering::SeqCst) && started.elapsed().as_secs() < limit {
+        let limit = if live.is_some() { MAX_LIVE_SECONDS } else { MAX_SECONDS };
+        let ended = loop {
+            if stop_flag.load(Ordering::SeqCst) {
+                break None;
+            }
+            if lost.load(Ordering::SeqCst) {
+                let device = match source {
+                    Source::Microphone(_) => "The microphone",
+                    Source::SystemAudio => "The sound output",
+                };
+                break Some(format!("{device} was disconnected, so the recording stopped."));
+            }
+            if started.elapsed().as_secs() >= limit {
+                let longest = match limit / 60 {
+                    minutes if minutes < 60 => format!("{minutes} minutes"),
+                    minutes => format!("{} hours", minutes / 60),
+                };
+                break Some(format!("The recording stopped after {longest}, the longest it can be."));
+            }
             std::thread::sleep(Duration::from_millis(50));
             let level = {
                 let buf = buffer.lock().unwrap();
@@ -212,16 +261,22 @@ pub fn start(source: Source, live: Option<mpsc::Sender<Vec<f32>>>) -> Result<Rec
             };
             rpc::emit("level", level);
             send_fresh(false);
+        };
+        if ended.is_some() {
+            on_end();
         }
         drop(stream);
         send_fresh(true);
 
         let samples = std::mem::take(&mut *buffer.lock().unwrap());
-        Ok(resample(&samples, rate))
+        Ok(Recording {
+            samples: resample(&samples, rate),
+            ended,
+        })
     });
 
     match ready_rx.recv_timeout(Duration::from_secs(8)) {
-        Ok(Ok(())) => Ok(Recorder { stop, handle }),
+        Ok(Ok(missing)) => Ok(Recorder { stop, handle, missing }),
         Ok(Err(e)) => Err(e),
         Err(_) => {
             stop.store(true, Ordering::SeqCst);

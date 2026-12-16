@@ -81,13 +81,13 @@ export function DictionaryPage(s: AppState): React.JSX.Element {
       <section className="block panel">
         <Toggle
           label="Spoken line breaks"
-          hint="Saying “new line” or “new paragraph” inserts a break instead of the words."
+          hint="Say “new line” or “new paragraph” with a short pause around it to insert a break. In the middle of a sentence, as in “a new line of products”, the words are written."
           checked={s.settings.voice_commands}
           onChange={(v) => void s.update({ voice_commands: v })}
         />
         <Toggle
           label="Remove filler sounds"
-          hint="Drops “um”, “uh” and “erm” from the text."
+          hint="Drops “um”, “uh” and “erm” from the text. “Um” stays where it is a word, as in Portuguese and German."
           checked={s.settings.remove_fillers}
           onChange={(v) => void s.update({ remove_fillers: v })}
         />

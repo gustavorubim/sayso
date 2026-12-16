@@ -17,7 +17,6 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use crate::app::App;
 use crate::keyboard;
 use crate::mouse::{self, Button};
-use crate::rpc;
 
 /// Dictate, and write the usual way (see `Settings::output`).
 pub const PASTE: usize = 0;
@@ -78,6 +77,9 @@ struct Registered {
     slots: [Option<Trigger>; SLOTS],
     /// While paused, when to stop waiting and take the shortcuts back.
     paused_until: Option<Instant>,
+    /// Which shortcuts could not be registered, and why, since the last look. `None` for one
+    /// that works (again).
+    outcomes: Vec<(usize, Option<String>)>,
 }
 
 impl Registered {
@@ -99,6 +101,7 @@ impl Registered {
             mouse_events,
             slots: [None; SLOTS],
             paused_until: None,
+            outcomes: Vec::new(),
         }
     }
 
@@ -189,16 +192,15 @@ impl Registered {
         if self.paused_until.take().is_none() {
             return;
         }
-        for trigger in self.slots.into_iter().flatten() {
-            if let Trigger::Key(hotkey) = trigger {
-                if let Err(e) = self.register(hotkey, &hotkey.to_string()) {
-                    rpc::emit("hotkey-error", e);
-                }
-            }
-        }
         self.watch_keyboard();
-        if let Err(e) = self.watch_mouse() {
-            rpc::emit("hotkey-error", e);
+        let mouse = self.watch_mouse().err();
+        for (slot, trigger) in self.slots.into_iter().enumerate() {
+            let outcome = match trigger {
+                Some(Trigger::Key(hotkey)) => self.register(hotkey, &hotkey.to_string()).err(),
+                Some(Trigger::Mouse(_)) => mouse.clone(),
+                None => continue,
+            };
+            self.outcomes.push((slot, outcome));
         }
     }
 
@@ -213,12 +215,15 @@ pub fn run(app: Arc<App>, commands: Receiver<HotkeyCmd>) -> ! {
     for (slot, shortcut) in shortcuts.into_iter().enumerate() {
         if let Some(shortcut) = shortcut {
             if let Err(e) = registered.set(slot, Some(&shortcut)) {
-                rpc::emit("hotkey-error", e);
+                registered.outcomes.push((slot, Some(e)));
             }
         }
     }
 
     loop {
+        for (slot, problem) in registered.outcomes.drain(..) {
+            app.set_problem(&format!("shortcut-{slot}"), problem);
+        }
         pump();
         for (slot, pressed) in registered.take_events() {
             app.on_hotkey(slot, pressed);
@@ -229,7 +234,11 @@ pub fn run(app: Arc<App>, commands: Receiver<HotkeyCmd>) -> ! {
         while let Ok(cmd) = commands.try_recv() {
             match cmd {
                 HotkeyCmd::Set(slot, shortcut, reply) => {
-                    let _ = reply.send(registered.set(slot, shortcut.as_deref()));
+                    let result = registered.set(slot, shortcut.as_deref());
+                    if result.is_ok() {
+                        registered.outcomes.push((slot, None));
+                    }
+                    let _ = reply.send(result);
                 }
                 HotkeyCmd::Pause(paused, reply) => {
                     if paused {

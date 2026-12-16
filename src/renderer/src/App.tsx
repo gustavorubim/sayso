@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { DownloadProgress, HistoryItem, ModelInfo, Settings, Status, UpdateState } from '../../shared/types'
+import type {
+  DownloadProgress,
+  HistoryItem,
+  ModelInfo,
+  Problems,
+  Settings,
+  Status,
+  Unwritten,
+  UpdateState
+} from '../../shared/types'
 import brandIcon from '../../../resources/icon.png'
+import { Attention } from './attention'
 import { PageBoundary } from './components'
 import { errorText } from './format'
 import { DictionaryPage } from './pages/Dictionary'
@@ -28,6 +38,8 @@ export interface AppState {
   status: Status
   progress: Record<string, DownloadProgress>
   engine: 'loading' | 'ready' | 'failed' | null
+  problems: Problems
+  unwritten: Unwritten | null
   appUpdate: UpdateState
   /** Saves a settings change. Shows a notice and returns false if it is rejected. */
   update: (patch: Partial<Settings>) => Promise<boolean>
@@ -123,6 +135,8 @@ export function App(): React.JSX.Element {
   const [status, setStatus] = useState<Status>({ phase: 'idle' })
   const [progress, setProgress] = useState<Record<string, DownloadProgress>>({})
   const [engine, setEngine] = useState<AppState['engine']>(null)
+  const [problems, setProblems] = useState<Problems>({})
+  const [unwritten, setUnwritten] = useState<Unwritten | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [version, setVersion] = useState('')
   const [appUpdate, setAppUpdate] = useState<UpdateState>({ state: 'none' })
@@ -142,12 +156,16 @@ export function App(): React.JSX.Element {
   const refreshHistory = useCallback(async () => {
     setHistory(await window.stt.call('get_history'))
   }, [])
+  const refreshUnwritten = useCallback(async () => {
+    setUnwritten(await window.stt.call('get_unwritten'))
+  }, [])
 
   useEffect(() => {
     const load = async (): Promise<void> => {
       try {
         setSettings(await window.stt.call('get_settings'))
-        await Promise.all([refreshModels(), refreshHistory()])
+        await Promise.all([refreshModels(), refreshHistory(), refreshUnwritten()])
+        setProblems(await window.stt.call('get_problems'))
         setStatus(await window.stt.call('get_status'))
         setVersion((await window.stt.info()).version)
         setAppUpdate(await window.stt.updateState())
@@ -164,7 +182,8 @@ export function App(): React.JSX.Element {
       }),
       window.stt.on('settings-changed', setSettings),
       window.stt.on('history-changed', () => void refreshHistory()),
-      window.stt.on('hotkey-error', notify),
+      window.stt.on('problems-changed', setProblems),
+      window.stt.on('unwritten-changed', () => void refreshUnwritten()),
       window.stt.on('engine', setEngine),
       window.stt.on('update', setAppUpdate),
       window.stt.on('core-exit', (message) => {
@@ -186,7 +205,7 @@ export function App(): React.JSX.Element {
       })
     ]
     return () => offs.forEach((off) => off())
-  }, [notify, refreshModels, refreshHistory])
+  }, [notify, refreshModels, refreshHistory, refreshUnwritten])
 
   const update = useCallback(
     async (patch: Partial<Settings>): Promise<boolean> => {
@@ -221,6 +240,8 @@ export function App(): React.JSX.Element {
     status,
     progress,
     engine,
+    problems,
+    unwritten,
     update,
     appUpdate,
     refreshModels,
@@ -262,6 +283,7 @@ export function App(): React.JSX.Element {
       </nav>
 
       <main className="main">
+        <Attention {...state} />
         <PageBoundary key={page}>
           {page === 'home' && <HomePage {...state} />}
           {page === 'models' && <ModelsPage {...state} />}

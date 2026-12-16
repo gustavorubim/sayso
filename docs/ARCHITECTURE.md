@@ -56,6 +56,23 @@ Variations on this path:
 
 7. `status` events drive the indicator window, which Electron shows without activating so focus never moves.
 
+## When something fails
+
+Words must survive whatever goes wrong after they were spoken:
+
+- Text goes into the history before it is written. Text that could not be written, and audio that could not be
+  transcribed (at most 15 minutes of it), is held in memory by `App::keep_unwritten`. The interface offers to copy it,
+  try it again (`retry_unwritten`) or throw it away.
+- While writing as you speak, `LiveWriter` carries on after a failure. Text goes out with the next piece, and audio
+  that failed is kept.
+- A recording that reaches its limit, or whose microphone is unplugged, ends like any other and then says why.
+- Lasting problems, such as a shortcut another program has taken or a damaged settings file, are kept by
+  `App::set_problem` until they are solved, so the window can show them whenever it opens. If it is hidden, Electron
+  shows a notification.
+- `settings.json` is read one field at a time, so one bad value costs only that setting. If the file cannot be read,
+  `settings.backup.json` is used.
+- Errors from both processes go to `logs/sayso.log`. Nothing dictated may be put in an error message.
+
 ## Protocol
 
 One JSON object per line. The full list of methods and events, with types, is in
@@ -84,8 +101,11 @@ Everything lives in Electron's per-user data folder (`%APPDATA%/sayso`,
 | File | Contents |
 | --- | --- |
 | `settings.json` | All settings, including dictionary replacements |
+| `settings.backup.json` | A copy of the settings as last saved |
 | `history.json` | The last 300 dictations |
 | `spending.json` | What cloud models and rewriting cost, per hour, for about a year |
+| `*.damaged.json` | A file that could not be read, set aside instead of overwritten |
+| `logs/sayso.log` | Errors, up to about 1 MB, and the file before it as `sayso.old.log` |
 | `models/<id>/` | Downloaded model files |
 | `models/_vad/` | The shared voice-activity model |
 | `openrouter.key` | The OpenRouter API key, encrypted by the operating system's credential store |
@@ -105,5 +125,5 @@ Everything lives in Electron's per-user data folder (`%APPDATA%/sayso`,
   speech model is chosen.
 - The OpenRouter key is encrypted with Electron's `safeStorage`. The interface can set or remove it but cannot
   read it back; the core receives it at start-up and keeps it in memory only.
-- Audio is held in memory only for the length of a dictation and is never written to disk. It leaves the computer
-  only when the user has chosen a cloud model.
+- Audio is held in memory only for the length of a dictation, or until the user deals with it if it could not be
+  transcribed, and is never written to disk. It leaves the computer only when the user has chosen a cloud model.

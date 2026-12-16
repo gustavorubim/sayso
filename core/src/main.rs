@@ -45,9 +45,13 @@ fn main() {
     // If a worker thread panics, state may be half-updated and locks poisoned. Exit so the
     // shell starts a fresh core instead of talking to a broken one. (Request handlers catch
     // their own panics first; see rpc.rs.)
-    let default_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        default_hook(info);
+    std::panic::set_hook(Box::new(|info| {
+        // This ends up in the log file. Errors about slicing quote the text, which may be what
+        // somebody dictated, so leave that part out.
+        let message = info.payload_as_str().unwrap_or("unknown reason");
+        let message = message.split(" of `").next().unwrap_or_default();
+        let place = info.location().map(ToString::to_string).unwrap_or_default();
+        eprintln!("panicked at {place}: {message}");
         if std::thread::current().name() != Some("rpc") {
             std::process::exit(101);
         }

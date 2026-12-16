@@ -3,6 +3,31 @@
 Notable changes to Sayso. The format follows [Keep a Changelog](https://keepachangelog.com), and versions
 follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- A log file with what went wrong, to help find a problem. It never contains what you dictate. Settings shows where
+  it is
+
+### Fixed
+
+- Words are no longer lost when they cannot be written where the cursor is, or when the speech model or the cloud
+  fails. They are saved to History first, and the window offers to copy them or to try the recording again
+- When writing as you speak, one failure no longer drops everything you say after it
+- A recording that reaches its limit of 15 minutes, or whose microphone is unplugged, is written and says why. Before,
+  it went on listening to nothing. When writing as you speak, the limit is now 4 hours
+- Pressing a shortcut while Sayso is still writing now says so instead of doing nothing
+- A damaged settings file no longer resets everything. Settings that can be read are kept, and a copy of the last
+  saved ones is used if the file cannot be read at all
+- "New line" and "new paragraph" are written as words in the middle of a sentence. Pause around them to get a break
+- Removing fillers no longer deletes "um" where it is a word, as in Portuguese and German
+- Dictionary entries such as "C++", ".net" and Japanese words now work
+- A shortcut that another program has taken, and a chosen microphone that is not connected, are now reported clearly
+- The indicator no longer stays on "Listening" if the speech engine stops
+- A slow answer from OpenRouter no longer holds up the rest of the window
+- A rewrite that was cut short is no longer used in place of your words
+
 ## 0.7.1
 
 ### Fixed

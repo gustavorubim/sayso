@@ -6,9 +6,11 @@ import type {
   CoreEvents,
   HistoryItem,
   ModelInfo,
+  Problems,
   Settings,
   Spending,
   SttApi,
+  Unwritten,
   UpdateState
 } from '../../../shared/types'
 
@@ -103,6 +105,11 @@ export interface FakeCore {
   /** What `get_account_usage` answers, or the error it fails with. */
   account: AccountUsage | string
   update: UpdateState
+  problems: Problems
+  unwritten: Unwritten | null
+  /** What trying again answers, or the error it fails with. */
+  retry: Unwritten | string | null
+  shownLog: number
   /** Makes the next `save_settings` fail with this message. */
   failNextSave: string | null
   opened: string[]
@@ -120,6 +127,8 @@ export interface Initial {
   history?: readonly HistoryItem[]
   hasKey?: boolean
   spending?: Spending
+  problems?: Problems
+  unwritten?: Unwritten
 }
 
 export function fakeCore(initial: Initial = {}): FakeCore {
@@ -139,6 +148,10 @@ export function fakeCore(initial: Initial = {}): FakeCore {
     spending: initial.spending ?? NO_SPENDING,
     account: { daily: 0.5, weekly: 1.25, monthly: 3, total: 10, limit_remaining: null },
     update: { state: 'none' },
+    problems: initial.problems ?? {},
+    unwritten: initial.unwritten ?? null,
+    retry: null,
+    shownLog: 0,
     failNextSave: null,
     opened: [],
     installedUpdate: 0,
@@ -165,6 +178,19 @@ export function fakeCore(initial: Initial = {}): FakeCore {
             return core.settings
           case 'get_status':
             return { phase: 'idle' }
+          case 'get_problems':
+            return core.problems
+          case 'get_unwritten':
+            return core.unwritten
+          case 'retry_unwritten':
+            if (typeof core.retry === 'string') throw new Error(core.retry)
+            core.unwritten = core.retry
+            core.emit('unwritten-changed', null)
+            return core.unwritten
+          case 'discard_unwritten':
+            core.unwritten = null
+            core.emit('unwritten-changed', null)
+            return null
           case 'list_models':
             return core.models
           case 'download_model': {
@@ -224,6 +250,9 @@ export function fakeCore(initial: Initial = {}): FakeCore {
       },
       openExternal: (url: string) => {
         core.opened.push(url)
+      },
+      showLog: () => {
+        core.shownLog += 1
       }
     }
   }

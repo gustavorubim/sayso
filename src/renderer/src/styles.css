@@ -845,6 +845,43 @@ select {
   cursor: pointer;
 }
 
+/* ---- what needs attention ---- */
+
+.attention {
+  display: grid;
+  gap: 12px;
+  max-width: 760px;
+  padding: 24px 40px 0;
+}
+
+.attention-item {
+  padding: 14px 16px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.attention-item p {
+  margin: 0 0 10px;
+}
+
+.attention-actions .btn-quiet:only-child {
+  margin-left: -12px;
+}
+
+.attention-text {
+  max-height: 160px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.attention-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* ---- overlay window ---- */
 
 .overlay-body {
@@ -855,7 +892,7 @@ select {
 
 .overlay-body #root {
   display: grid;
-  place-items: center;
+  place-items: end center;
 }
 
 .pill {
@@ -911,7 +948,17 @@ select {
   min-height: 44px;
   padding: 8px 18px;
   border-color: #f8a88c;
+  font-size: 13px;
   font-weight: 500;
+  line-height: 16px;
+}
+
+/* A reason can be long: this much of it fits in the indicator's window. */
+.pill-error .pill-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
 }
 
 @keyframes spin {

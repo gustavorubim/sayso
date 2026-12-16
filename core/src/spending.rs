@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::cloud::Usage;
+use crate::settings::{read_json, set_aside, Saved};
 
 /// How long hourly totals are kept.
 const KEEP_DAYS: u64 = 400;
@@ -34,10 +35,14 @@ pub struct Spending {
 }
 
 pub fn load(path: &Path) -> Vec<Hour> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    match read_json(path) {
+        Saved::Missing => Vec::new(),
+        Saved::Value(saved) => serde_json::from_value(saved).unwrap_or_default(),
+        Saved::Damaged => {
+            set_aside(path);
+            Vec::new()
+        }
+    }
 }
 
 pub fn save(path: &Path, hours: &[Hour]) {
