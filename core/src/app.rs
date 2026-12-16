@@ -1,9 +1,9 @@
 //! Application state and the dictation state machine:
 //! idle → recording → transcribing → idle.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -57,7 +57,19 @@ impl Kind {
     }
 }
 
+/// Writes text to the program in front: the text, how (`Settings::output`), and whether to put
+/// the clipboard back.
+type Deliver = dyn Fn(&str, &str, bool) -> Result<(), String> + Send + Sync;
+
+/// Said when words could not be written. See `Unwritten`.
+const KEPT: &str = "Nothing is lost: open Sayso to get it back.";
+
+/// The most audio to hold on to for another try: 15 minutes at 16 kHz.
+const MAX_KEPT_SAMPLES: usize = 15 * 60 * SAMPLE_RATE as usize;
+
 struct Session {
+    /// Tells this recording from later ones.
+    id: u64,
     recorder: Recorder,
     kind: Kind,
     /// The shortcut slot that started it, `None` for the tray menu.
@@ -70,6 +82,10 @@ struct LiveOutcome {
     text: String,
     samples: usize,
     error: Option<String>,
+    /// The part of `text` that could not be written.
+    undelivered: String,
+    /// What could not be transcribed.
+    failed_audio: Vec<f32>,
     /// What the cloud charged for it, in US dollars.
     cost: f64,
 }
@@ -82,6 +98,28 @@ pub(crate) struct Transcript {
     /// What the cloud charged, in US dollars. Zero for a model on this computer.
     pub cost: f64,
 }
+
+/// What somebody said that did not reach the cursor. Held in memory only, until they take it,
+/// throw it away, or quit.
+#[derive(Default)]
+struct Unwritten {
+    /// Transcribed, but not written.
+    text: String,
+    /// Not transcribed yet.
+    audio: Vec<f32>,
+}
+
+/// What the interface shows about it.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct UnwrittenInfo {
+    pub text: String,
+    /// Seconds of audio that can be tried again.
+    pub seconds: f64,
+}
+
+/// Stands in for the speech models in tests.
+#[cfg(test)]
+pub type FakeSpeech = Box<dyn FnMut(&[f32]) -> Result<String, String> + Send>;
 
 pub struct App {
     pub data_dir: PathBuf,
@@ -98,10 +136,24 @@ pub struct App {
     hotkey_tx: Mutex<Sender<HotkeyCmd>>,
     /// What the cloud has cost, per hour, and since Sayso started.
     spending: Mutex<(Vec<Hour>, Hour)>,
+    /// Things the person should know about until they are solved, by what they are about.
+    problems: Mutex<BTreeMap<String, String>>,
+    unwritten: Mutex<Unwritten>,
+    /// The chosen microphone, once the person was told that it is not there.
+    missing_mic: Mutex<Option<String>>,
+    next_session: AtomicU64,
+    deliver: Box<Deliver>,
+    #[cfg(test)]
+    pub fake_speech: Mutex<Option<FakeSpeech>>,
 }
 
 fn emit_status(phase: &'static str, message: Option<String>) {
     rpc::emit("status", Status { phase, message });
+}
+
+/// A shortcut was pressed too early. Without a word, people would speak and nobody would hear.
+fn still_writing() {
+    emit_status("transcribing", Some("Still writing. Wait until it is done.".into()));
 }
 
 /// Reads a WAV file. Anything that is not an ordinary file is refused first: on Windows a
@@ -115,10 +167,14 @@ fn read_wave(path: &str) -> Result<sherpa_onnx::Wave, String> {
 
 impl App {
     pub fn new(data_dir: PathBuf, hotkey_tx: Sender<HotkeyCmd>) -> Self {
-        let settings = Settings::load(&data_dir.join("settings.json"));
+        Self::with_delivery(data_dir, hotkey_tx, Box::new(paste::deliver))
+    }
+
+    pub fn with_delivery(data_dir: PathBuf, hotkey_tx: Sender<HotkeyCmd>, deliver: Box<Deliver>) -> Self {
+        let (settings, problem) = Settings::load(&data_dir.join("settings.json"));
         let history = history::load(&data_dir.join("history.json"));
         let spent = spending::load(&data_dir.join("spending.json"));
-        Self {
+        let app = Self {
             data_dir,
             settings: Mutex::new(settings),
             history: Mutex::new(history),
@@ -130,7 +186,95 @@ impl App {
             downloads: Mutex::new(HashMap::new()),
             hotkey_tx: Mutex::new(hotkey_tx),
             spending: Mutex::new((spent, Hour::default())),
+            problems: Mutex::default(),
+            unwritten: Mutex::default(),
+            missing_mic: Mutex::default(),
+            next_session: AtomicU64::new(0),
+            deliver,
+            #[cfg(test)]
+            fake_speech: Mutex::default(),
+        };
+        app.set_problem("settings", problem);
+        app
+    }
+
+    // ---- problems -------------------------------------------------------
+
+    /// Notes something the person should know about, or that it is solved. Unlike an event, it
+    /// is still there when the window opens later.
+    pub fn set_problem(&self, about: &str, problem: Option<String>) {
+        let mut problems = self.problems.lock().unwrap();
+        if problems.get(about) == problem.as_ref() {
+            return;
         }
+        match problem {
+            Some(problem) => problems.insert(about.to_string(), problem),
+            None => problems.remove(about),
+        };
+        rpc::emit("problems-changed", &*problems);
+    }
+
+    pub fn problems(&self) -> BTreeMap<String, String> {
+        self.problems.lock().unwrap().clone()
+    }
+
+    // ---- what could not be written --------------------------------------
+
+    /// Holds on to words that did not reach the cursor. Returns whether there were any.
+    fn keep_unwritten(&self, text: &str, audio: &[f32]) -> bool {
+        if text.trim().is_empty() && audio.is_empty() {
+            return false;
+        }
+        {
+            let mut kept = self.unwritten.lock().unwrap();
+            if !kept.text.is_empty() && !kept.text.ends_with(char::is_whitespace) {
+                kept.text.push(' ');
+            }
+            kept.text.push_str(text);
+            if !kept.audio.is_empty() && !audio.is_empty() {
+                // A pause, so two recordings do not run into each other.
+                kept.audio.extend([0.0; SAMPLE_RATE as usize / 2]);
+            }
+            kept.audio.extend_from_slice(audio);
+            let too_much = kept.audio.len().saturating_sub(MAX_KEPT_SAMPLES);
+            kept.audio.drain(..too_much);
+        }
+        rpc::emit("unwritten-changed", ());
+        true
+    }
+
+    pub fn unwritten(&self) -> Option<UnwrittenInfo> {
+        let kept = self.unwritten.lock().unwrap();
+        (!kept.text.is_empty() || !kept.audio.is_empty()).then(|| UnwrittenInfo {
+            text: kept.text.trim_end().to_string(),
+            seconds: kept.audio.len() as f64 / SAMPLE_RATE as f64,
+        })
+    }
+
+    /// Transcribes the audio that failed before. The text is put with the rest for the person
+    /// to copy: the cursor is in Sayso's own window now.
+    pub fn retry_unwritten(&self) -> Result<(), String> {
+        let audio = std::mem::take(&mut self.unwritten.lock().unwrap().audio);
+        if audio.is_empty() {
+            return Ok(());
+        }
+        let transcript = self.transcribe(&audio).inspect_err(|_| {
+            self.keep_unwritten("", &audio);
+        })?;
+        let settings = self.settings.lock().unwrap().clone();
+        let text = textproc::process(&transcript.text, &settings);
+        let duration_ms = audio.len() as u64 * 1000 / SAMPLE_RATE as u64;
+        self.remember(&text, duration_ms, false, transcript.cost);
+        if !self.keep_unwritten(&text, &[]) {
+            rpc::emit("unwritten-changed", ());
+            return Err("There were no words in that recording.".into());
+        }
+        Ok(())
+    }
+
+    pub fn discard_unwritten(&self) {
+        *self.unwritten.lock().unwrap() = Unwritten::default();
+        rpc::emit("unwritten-changed", ());
     }
 
     pub fn models_dir(&self) -> PathBuf {
@@ -413,7 +557,7 @@ impl App {
         }
         drop(tx);
         let mut pieces = Vec::new();
-        let outcome = self.live_worker(rx, &mut |text| {
+        let outcome = self.live_worker(rx, &AtomicBool::new(false), &mut |text| {
             pieces.push(text.to_string());
             Ok(())
         });
@@ -464,6 +608,8 @@ impl App {
         let mut items = self.history.lock().unwrap();
         items.clear();
         self.save_history(&items);
+        // "Delete all" also means what was set aside from a damaged file.
+        let _ = std::fs::remove_file(crate::settings::damaged_path(&self.data_dir.join("history.json")));
     }
 
     // ---- dictation ------------------------------------------------------
@@ -496,14 +642,16 @@ impl App {
         match phase {
             Phase::Idle => self.start_recording(kind, slot),
             Phase::Recording => self.stop_recording(None),
-            Phase::Transcribing => {}
+            Phase::Transcribing => still_writing(),
         }
     }
 
     fn start_recording(self: &Arc<Self>, kind: Kind, slot: Option<usize>) {
         let mut phase = self.phase.lock().unwrap();
-        if *phase != Phase::Idle {
-            return;
+        match *phase {
+            Phase::Idle => {}
+            Phase::Transcribing => return still_writing(),
+            Phase::Recording => return,
         }
         let (model_id, device, timing) = {
             let s = self.settings.lock().unwrap();
@@ -562,8 +710,15 @@ impl App {
             _ => Source::Microphone(device),
         };
 
-        match audio::start(source, live_tx) {
+        let id = self.next_session.fetch_add(1, Ordering::SeqCst);
+        let app = self.clone();
+        let on_end = move || {
+            // On a thread of its own, because the recording waits for this to return.
+            std::thread::spawn(move || app.recording_ended(id));
+        };
+        match audio::start(source, live_tx, on_end) {
             Ok(recorder) => {
+                let ended = recorder.stopping();
                 let worker = live_rx.map(|rx| {
                     let app = self.clone();
                     std::thread::spawn(move || {
@@ -571,10 +726,11 @@ impl App {
                             let s = app.settings.lock().unwrap();
                             (s.output_for(slot).to_string(), s.restore_clipboard)
                         };
-                        app.live_worker(rx, &mut |text| paste::deliver(text, &output, restore))
+                        app.live_worker(rx, &ended, &mut |text| (app.deliver)(text, &output, restore))
                     })
                 });
                 *self.session.lock().unwrap() = Some(Session {
+                    id,
                     recorder,
                     kind,
                     slot,
@@ -593,8 +749,14 @@ impl App {
     /// Pretends that a shortcut slot has started a recording, without opening a microphone.
     #[cfg(test)]
     pub fn fake_recording(&self, slot: usize) {
+        self.fake_recorder(slot, Recorder::fake(Vec::new(), None));
+    }
+
+    #[cfg(test)]
+    fn fake_recorder(&self, slot: usize, recorder: Recorder) {
         *self.session.lock().unwrap() = Some(Session {
-            recorder: Recorder::silent(),
+            id: self.next_session.fetch_add(1, Ordering::SeqCst),
+            recorder,
             kind: Kind::from_slot(slot),
             slot: Some(slot),
             live: None,
@@ -602,18 +764,25 @@ impl App {
         *self.phase.lock().unwrap() = Phase::Recording;
     }
 
+    /// A recording ended by itself: it got too long, or the microphone was unplugged.
+    fn recording_ended(self: &Arc<Self>, id: u64) {
+        self.stop_recording_if(|session| session.id == id);
+    }
+
     /// Stops the recording. With `only`, does nothing unless that shortcut slot started it.
     fn stop_recording(self: &Arc<Self>, only: Option<usize>) {
+        self.stop_recording_if(|session| only.is_none() || session.slot == only);
+    }
+
+    fn stop_recording_if(self: &Arc<Self>, wanted: impl Fn(&Session) -> bool) {
         let session = {
             let mut phase = self.phase.lock().unwrap();
             if *phase != Phase::Recording {
                 return;
             }
             let mut session = self.session.lock().unwrap();
-            if let (Some(_), Some(current)) = (only, session.as_ref()) {
-                if current.slot != only {
-                    return;
-                }
+            if session.as_ref().is_some_and(|current| !wanted(current)) {
+                return;
             }
             *phase = Phase::Transcribing;
             session.take()
@@ -643,6 +812,14 @@ impl App {
     /// a cloud model fails, a model on this computer writes the text instead, if there is one,
     /// so nothing that was said is lost.
     pub(crate) fn transcribe(&self, samples: &[f32]) -> Result<Transcript, String> {
+        #[cfg(test)]
+        if let Some(speech) = self.fake_speech.lock().unwrap().as_mut() {
+            return speech(samples).map(|text| Transcript {
+                text,
+                warning: None,
+                cost: 0.0,
+            });
+        }
         let settings = self.settings.lock().unwrap().clone();
         let Some(model) = settings.model_id.as_deref().and_then(cloud::find) else {
             let mut engine = self.engine.lock().unwrap();
@@ -722,30 +899,55 @@ impl App {
         self.save_history(&items);
     }
 
-    /// Returns `Ok(true)` if text was delivered, `Ok(false)` if there was nothing to say.
-    fn finish_session(&self, session: Session) -> Result<bool, String> {
+    /// Returns `Ok(true)` if text was delivered, `Ok(false)` if there was nothing to say. An
+    /// error is what the person should know, which can also be about words that were written.
+    fn finish_session(&self, mut session: Session) -> Result<bool, String> {
+        let mut notes = Vec::new();
+        {
+            // Say it once, not after every dictation.
+            let mut told = self.missing_mic.lock().unwrap();
+            let missing = session.recorder.missing.take();
+            if let Some(name) = missing.as_ref().filter(|name| told.as_ref() != Some(name)) {
+                notes.push(format!("{name} is not connected, so the default microphone was used."));
+            }
+            *told = missing;
+        }
+        let result = self.write_session(session, &mut notes);
+        if notes.is_empty() {
+            return result;
+        }
+        notes.extend(result.err());
+        Err(notes.join(" "))
+    }
+
+    fn write_session(&self, session: Session, notes: &mut Vec<String>) -> Result<bool, String> {
         let Session {
             recorder,
             kind,
             slot,
             live,
+            ..
         } = session;
 
         if let Some(worker) = live {
             // Ending the recording closes the audio channel, which lets the worker finish.
-            let _ = recorder.finish();
+            notes.extend(recorder.finish().ok().and_then(|r| r.ended));
             let outcome = worker
                 .join()
                 .map_err(|_| "Live writing stopped unexpectedly.".to_string())?;
             let duration_ms = outcome.samples as u64 * 1000 / SAMPLE_RATE as u64;
             self.remember(&outcome.text, duration_ms, false, outcome.cost);
+            let kept = self.keep_unwritten(&outcome.undelivered, &outcome.failed_audio);
             return match outcome.error {
+                Some(e) if kept => Err(format!("{e} {KEPT}")),
                 Some(e) => Err(e),
                 None => Ok(!outcome.text.is_empty()),
             };
         }
 
-        let samples = recorder.finish()?;
+        let recording = recorder.finish()?;
+        notes.extend(recording.ended);
+        let samples = recording.samples;
         let duration_ms = samples.len() as u64 * 1000 / SAMPLE_RATE as u64;
         if duration_ms < 300 {
             return Ok(false); // an accidental tap
@@ -754,23 +956,29 @@ impl App {
             return Err("Heard only silence. Check the microphone in Settings.".into());
         }
 
-        let transcript = self.transcribe(&samples)?;
+        let transcript = self.transcribe(&samples).map_err(|e| {
+            self.keep_unwritten("", &samples);
+            format!("{e} {KEPT}")
+        })?;
+        // A cloud model that failed: the words are still written, so say why only afterwards.
+        notes.extend(transcript.warning);
         let settings = self.settings.lock().unwrap().clone();
         let text = textproc::process(&transcript.text, &settings);
-        // A cloud model that failed: the words were still written, so say why only afterwards.
-        let warn = |result: Result<bool, String>| match (&transcript.warning, result) {
-            (Some(w), Ok(_)) => Err(w.clone()),
-            (Some(w), Err(e)) => Err(format!("{w} {e}")),
-            (None, result) => result,
-        };
         if text.is_empty() {
-            return warn(Ok(false));
+            return Ok(false);
         }
 
+        // Into the history first: if the text then cannot be written, it is not lost.
+        let write = |text: &str, rewritten: bool, cost: f64| {
+            self.remember(text, duration_ms, rewritten, cost);
+            (self.deliver)(text, settings.output_for(slot), settings.restore_clipboard).map_err(|e| {
+                self.keep_unwritten(text, &[]);
+                format!("{e} {KEPT}")
+            })
+        };
         if kind != Kind::Rewrite {
-            paste::deliver(&text, settings.output_for(slot), settings.restore_clipboard)?;
-            self.remember(&text, duration_ms, false, transcript.cost);
-            return warn(Ok(true));
+            write(&text, false, transcript.cost)?;
+            return Ok(true);
         }
 
         emit_status("rewriting", None);
@@ -792,68 +1000,38 @@ impl App {
                 if settings.trailing_space && !better.ends_with('\n') {
                     better.push(' ');
                 }
-                paste::deliver(&better, settings.output_for(slot), settings.restore_clipboard)?;
-                self.remember(&better, duration_ms, true, transcript.cost + cost);
-                warn(Ok(true))
+                write(&better, true, transcript.cost + cost)?;
+                Ok(true)
             }
             Err(e) => {
                 // Don't lose what was said: deliver the plain transcript and say why.
-                paste::deliver(&text, settings.output_for(slot), settings.restore_clipboard)?;
-                self.remember(&text, duration_ms, false, transcript.cost);
-                warn(Err(format!("{e} Your words were written without the rewrite.")))
+                write(&text, false, transcript.cost).map_err(|not_written| format!("{e} {not_written}"))?;
+                Err(format!("{e} Your words were written without the rewrite."))
             }
         }
     }
 
     /// Live mode: receives 16 kHz audio while recording and writes each utterance as soon as
-    /// the speaker pauses.
+    /// the speaker pauses. `ended` is set once the recording is over.
     fn live_worker(
         &self,
         audio: Receiver<Vec<f32>>,
+        ended: &AtomicBool,
         deliver: &mut dyn FnMut(&str) -> Result<(), String>,
     ) -> LiveOutcome {
-        let mut settings = self.settings.lock().unwrap().clone();
-        // Pieces are written one after another, so each needs a separator.
-        settings.trailing_space = true;
-
+        let mut writer = LiveWriter::new(self, ended, deliver);
+        let mut samples = 0usize;
         let Some(vad) = engine::create_vad(&models::vad_path(&self.models_dir()), 0.45, 15.0) else {
-            let samples = audio.iter().map(|chunk| chunk.len()).sum();
+            for chunk in audio {
+                samples += chunk.len();
+                writer.keep_audio(&chunk);
+            }
             return LiveOutcome {
-                text: String::new(),
-                samples,
                 error: Some("Live writing could not start: the voice-activity model did not load.".into()),
-                cost: 0.0,
+                ..writer.finish(samples)
             };
         };
 
-        let mut written = String::new();
-        let mut error: Option<String> = None;
-        let mut cost = 0.0;
-        let mut warning: Option<String> = None;
-        let mut write = |segment: &[f32]| {
-            if error.is_some() {
-                return;
-            }
-            let result = self.transcribe(segment).and_then(|transcript| {
-                cost += transcript.cost;
-                if transcript.warning.is_some() && warning.is_none() {
-                    // Keep writing; say why once the recording ends.
-                    warning = transcript.warning;
-                }
-                let text = textproc::process(&transcript.text, &settings);
-                if text.is_empty() {
-                    return Ok(());
-                }
-                deliver(&text)?;
-                written.push_str(&text);
-                Ok(())
-            });
-            if let Err(e) = result {
-                error = Some(e);
-            }
-        };
-
-        let mut samples = 0usize;
         let mut pending: Vec<f32> = Vec::new();
         for chunk in audio {
             samples += chunk.len();
@@ -862,7 +1040,7 @@ impl App {
             while pending.len() - used >= engine::VAD_WINDOW {
                 vad.accept_waveform(&pending[used..used + engine::VAD_WINDOW]);
                 used += engine::VAD_WINDOW;
-                engine::drain_vad(&vad, &mut write);
+                engine::drain_vad(&vad, &mut |segment| writer.write(segment));
             }
             pending.drain(..used);
         }
@@ -871,13 +1049,100 @@ impl App {
             vad.accept_waveform(&pending);
         }
         vad.flush();
-        engine::drain_vad(&vad, &mut write);
+        engine::drain_vad(&vad, &mut |segment| writer.write(segment));
+        writer.finish(samples)
+    }
+}
 
+/// Writes one utterance after another while somebody is still speaking. A failure never drops
+/// what comes after it: text that could not be written goes out with the next piece, and audio
+/// that could not be transcribed is kept.
+struct LiveWriter<'a> {
+    app: &'a App,
+    ended: &'a AtomicBool,
+    deliver: &'a mut dyn FnMut(&str) -> Result<(), String>,
+    settings: Settings,
+    text: String,
+    undelivered: String,
+    failed_audio: Vec<f32>,
+    /// Whether the last utterance could not be transcribed.
+    failing: bool,
+    not_delivered: Option<String>,
+    not_transcribed: Option<String>,
+    warning: Option<String>,
+    cost: f64,
+}
+
+impl<'a> LiveWriter<'a> {
+    fn new(app: &'a App, ended: &'a AtomicBool, deliver: &'a mut dyn FnMut(&str) -> Result<(), String>) -> Self {
+        let mut settings = app.settings.lock().unwrap().clone();
+        // Pieces are written one after another, so each needs a separator.
+        settings.trailing_space = true;
+        Self {
+            app,
+            ended,
+            deliver,
+            settings,
+            text: String::new(),
+            undelivered: String::new(),
+            failed_audio: Vec::new(),
+            failing: false,
+            not_delivered: None,
+            not_transcribed: None,
+            warning: None,
+            cost: 0.0,
+        }
+    }
+
+    fn keep_audio(&mut self, audio: &[f32]) {
+        let room = MAX_KEPT_SAMPLES.saturating_sub(self.failed_audio.len());
+        self.failed_audio.extend_from_slice(&audio[..audio.len().min(room)]);
+    }
+
+    fn write(&mut self, segment: &[f32]) {
+        // Once the person is waiting, don't let every remaining piece run into the same
+        // timeout one after another.
+        if self.failing && self.ended.load(Ordering::SeqCst) {
+            return self.keep_audio(segment);
+        }
+        let transcript = match self.app.transcribe(segment) {
+            Ok(transcript) => transcript,
+            Err(e) => {
+                self.failing = true;
+                self.not_transcribed.get_or_insert(e);
+                return self.keep_audio(segment);
+            }
+        };
+        self.failing = false;
+        self.cost += transcript.cost;
+        if self.warning.is_none() {
+            // Keep writing; say why once the recording ends.
+            self.warning = transcript.warning;
+        }
+        let text = textproc::process(&transcript.text, &self.settings);
+        if text.is_empty() {
+            return;
+        }
+        self.text.push_str(&text);
+        self.undelivered.push_str(&text);
+        self.not_delivered = (self.deliver)(&self.undelivered).err();
+        if self.not_delivered.is_none() {
+            self.undelivered.clear();
+        }
+    }
+
+    fn finish(self, samples: usize) -> LiveOutcome {
         LiveOutcome {
-            text: written,
+            text: self.text,
             samples,
-            error: error.or(warning),
-            cost,
+            error: self.not_delivered.or(self.not_transcribed).or(self.warning),
+            undelivered: self.undelivered,
+            failed_audio: self.failed_audio,
+            cost: self.cost,
         }
     }
 }
+
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod tests;

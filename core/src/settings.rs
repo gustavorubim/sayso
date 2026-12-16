@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -142,20 +142,136 @@ impl Settings {
         }
     }
 
-    pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .and_then(|mut saved| {
-                upgrade(&mut saved);
-                serde_json::from_value(saved).ok()
-            })
-            .unwrap_or_default()
+    /// Reads the settings, and says what went wrong if not all of them could be used. A file
+    /// that is damaged is replaced by the copy kept of the last good one.
+    pub fn load(path: &Path) -> (Self, Option<String>) {
+        let (settings, problem) = Self::read(path);
+        if problem.is_some() {
+            // Otherwise the next start would find the same damage, or no file at all.
+            if let Err(e) = settings.save(path) {
+                eprintln!("{e}");
+            }
+        }
+        (settings, problem)
+    }
+
+    fn read(path: &Path) -> (Self, Option<String>) {
+        let backup = backup_path(path);
+        match read_json(path) {
+            Saved::Missing => (Self::default(), None),
+            Saved::Value(saved) => {
+                let (settings, refused) = Self::from_saved(saved);
+                if refused.is_empty() {
+                    // Versions before 0.7.2 kept no copy.
+                    if !backup.is_file() {
+                        let _ = std::fs::copy(path, &backup);
+                    }
+                    return (settings, None);
+                }
+                let _ = std::fs::copy(path, damaged_path(path));
+                let problem = format!(
+                    "Some settings could not be read and went back to normal: {}.",
+                    refused.join(", ").replace('_', " ")
+                );
+                (settings, Some(problem))
+            }
+            Saved::Damaged => {
+                set_aside(path);
+                match read_json(&backup) {
+                    Saved::Value(saved) => (
+                        Self::from_saved(saved).0,
+                        Some("The settings file was damaged, so Sayso went back to the last good copy.".into()),
+                    ),
+                    _ => (
+                        Self::default(),
+                        Some("The settings file was damaged, so Sayso started with new settings.".into()),
+                    ),
+                }
+            }
+        }
+    }
+
+    /// Takes every value that can be used and leaves the rest at its default, so one bad value
+    /// does not cost somebody their dictionary. Also returns the names of what was refused.
+    fn from_saved(mut saved: serde_json::Value) -> (Self, Vec<String>) {
+        upgrade(&mut saved);
+        if let Ok(settings) = serde_json::from_value(saved.clone()) {
+            return (settings, Vec::new());
+        }
+        let mut good = serde_json::Map::new();
+        let mut refused = Vec::new();
+        for (name, value) in saved.as_object().cloned().unwrap_or_default() {
+            let fits = |value: &serde_json::Value| {
+                serde_json::from_value::<Self>(serde_json::json!({ name.as_str(): value })).is_ok()
+            };
+            if fits(&value) {
+                good.insert(name, value);
+                continue;
+            }
+            // Of a list, keep the entries that can be used.
+            if let Some(list) = value.as_array() {
+                let list = list.iter().filter(|entry| fits(&serde_json::json!([entry]))).cloned();
+                good.insert(name.clone(), list.collect());
+            }
+            refused.push(name);
+        }
+        (serde_json::from_value(good.into()).unwrap_or_default(), refused)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        write_atomically(path, json.as_bytes()).map_err(|e| format!("Could not save settings: {e}"))
+        write_atomically(path, json.as_bytes()).map_err(|e| format!("Could not save settings: {e}"))?;
+        if let Err(e) = write_atomically(&backup_path(path), json.as_bytes()) {
+            eprintln!("could not keep a copy of the settings: {e}");
+        }
+        Ok(())
+    }
+}
+
+/// What a JSON file holds.
+pub enum Saved {
+    Missing,
+    /// It is there, but cannot be read as JSON.
+    Damaged,
+    Value(serde_json::Value),
+}
+
+pub fn read_json(path: &Path) -> Saved {
+    let mut contents = std::fs::read(path);
+    // Another program (a virus scanner, a backup) can have it locked for a moment.
+    for _ in 0..20 {
+        if !matches!(&contents, Err(e) if e.kind() != std::io::ErrorKind::NotFound) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        contents = std::fs::read(path);
+    }
+    match contents {
+        // Some editors put an invisible mark in front, which is not valid JSON.
+        Ok(bytes) => match serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)) {
+            Ok(value) => Saved::Value(value),
+            Err(_) => Saved::Damaged,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Saved::Missing,
+        Err(_) => Saved::Damaged,
+    }
+}
+
+/// `settings.json` → `settings.backup.json`
+fn backup_path(path: &Path) -> PathBuf {
+    path.with_extension("backup.json")
+}
+
+/// `history.json` → `history.damaged.json`
+pub fn damaged_path(path: &Path) -> PathBuf {
+    path.with_extension("damaged.json")
+}
+
+/// Moves a damaged file out of the way, so that it is not overwritten and can still be looked at.
+pub fn set_aside(path: &Path) {
+    eprintln!("{} is damaged; it is kept under another name", path.display());
+    if let Err(e) = std::fs::rename(path, damaged_path(path)) {
+        eprintln!("could not set it aside: {e}");
     }
 }
 
@@ -237,11 +353,69 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_or_corrupt_file_gives_defaults() {
+    fn a_missing_file_gives_defaults_and_a_corrupt_one_is_kept_aside() {
         let dir = crate::test_support::temp_dir("settings");
-        assert_eq!(Settings::load(&dir.join("absent.json")), Settings::default());
+        assert_eq!(Settings::load(&dir.join("absent.json")), (Settings::default(), None));
         std::fs::write(dir.join("broken.json"), "{ not json").unwrap();
-        assert_eq!(Settings::load(&dir.join("broken.json")), Settings::default());
+        let (settings, problem) = Settings::load(&dir.join("broken.json"));
+        assert_eq!(settings, Settings::default());
+        assert!(problem.unwrap().contains("damaged"));
+        let kept = std::fs::read_to_string(dir.join("broken.damaged.json")).unwrap();
+        assert_eq!(kept, "{ not json");
+    }
+
+    fn with_dictionary() -> Settings {
+        Settings {
+            model_id: Some("whisper-small".into()),
+            replacements: vec![Replacement {
+                from: "acme".into(),
+                to: "ACME Corp".into(),
+            }],
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn a_damaged_file_is_replaced_by_the_last_good_copy() {
+        let path = crate::test_support::temp_dir("settings").join("settings.json");
+        with_dictionary().save(&path).unwrap();
+        let good = std::fs::read(&path).unwrap();
+        // Cut off, and filled with zeros as after a power cut.
+        for damaged in [good[..good.len() / 2].to_vec(), vec![0; good.len()], Vec::new()] {
+            std::fs::write(&path, damaged).unwrap();
+            let (settings, problem) = Settings::load(&path);
+            assert_eq!(settings, with_dictionary());
+            assert!(problem.unwrap().contains("last good copy"));
+            // And it is in place again for the next start.
+            assert_eq!(Settings::load(&path), (with_dictionary(), None));
+        }
+    }
+
+    #[test]
+    fn one_bad_value_costs_only_that_setting() {
+        let path = crate::test_support::temp_dir("settings").join("settings.json");
+        let mut saved = serde_json::to_value(with_dictionary()).unwrap();
+        saved["mode"] = serde_json::json!(5);
+        saved["replacements"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!("not a pair"));
+        std::fs::write(&path, saved.to_string()).unwrap();
+        let (settings, problem) = Settings::load(&path);
+        assert_eq!(settings, with_dictionary());
+        let problem = problem.unwrap();
+        assert!(
+            problem.contains("mode") && problem.contains("replacements"),
+            "{problem}"
+        );
+    }
+
+    #[test]
+    fn a_file_saved_by_a_text_editor_still_loads() {
+        let path = crate::test_support::temp_dir("settings").join("settings.json");
+        std::fs::write(&path, "\u{feff}{\"mode\":\"toggle\"}").unwrap();
+        let (settings, problem) = Settings::load(&path);
+        assert_eq!((settings.mode.as_str(), problem), ("toggle", None));
     }
 
     #[test]
@@ -261,7 +435,7 @@ mod tests {
             ..Settings::default()
         };
         s.save(&dir.join("settings.json")).unwrap();
-        assert_eq!(Settings::load(&dir.join("settings.json")), s);
+        assert_eq!(Settings::load(&dir.join("settings.json")), (s, None));
     }
 
     #[test]
@@ -317,7 +491,7 @@ mod tests {
                 "rewrite_enabled":true,"rewrite_shortcut":"Ctrl+Shift+Space"}"#,
         )
         .unwrap();
-        let mut s = Settings::load(&path);
+        let mut s = Settings::load(&path).0;
         assert_eq!((s.shortcut.as_str(), s.mode.as_str()), ("Ctrl+Space", "toggle"));
         assert_eq!(
             (s.typing_shortcut.as_str(), s.typing_mode.as_str()),
@@ -333,10 +507,10 @@ mod tests {
         s.typing_shortcut.clear();
         s.rewrite_mode = "hold".into();
         s.save(&path).unwrap();
-        assert_eq!(Settings::load(&path), s);
+        assert_eq!(Settings::load(&path), (s, None));
 
         std::fs::write(&path, r#"{"mouse_button":"none"}"#).unwrap();
-        assert_eq!(Settings::load(&path), Settings::default());
+        assert_eq!(Settings::load(&path), (Settings::default(), None));
     }
 
     #[test]

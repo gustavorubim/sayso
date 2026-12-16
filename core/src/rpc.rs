@@ -54,14 +54,39 @@ pub fn serve(app: Arc<App>) {
         let id = req.get("id").cloned().unwrap_or(Value::Null);
         let method = req.get("method").and_then(Value::as_str).unwrap_or("").to_string();
         let params = req.get("params").cloned().unwrap_or(Value::Null);
-        // A panic in a handler must not kill this thread: the process would stay alive, so
-        // the shell would not restart it, and every later request would hang.
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch(&app, &method, params)));
-        match outcome {
-            Ok(Ok(result)) => write_line(&json!({ "id": id, "result": result })),
-            Ok(Err(error)) => write_line(&json!({ "id": id, "error": error })),
-            Err(_) => write_line(&json!({ "id": id, "error": "The speech engine hit an internal error." })),
+        if !SLOW.contains(&method.as_str()) {
+            answer(&app, &id, &method, params);
+            continue;
         }
+        let (worker_app, worker_id) = (app.clone(), id.clone());
+        // Named like this thread, which may survive a panic (see main.rs).
+        let worker = std::thread::Builder::new()
+            .name("rpc".into())
+            .spawn(move || answer(&worker_app, &worker_id, &method, params));
+        if let Err(e) = worker {
+            write_line(&json!({ "id": id, "error": format!("Could not start: {e}") }));
+        }
+    }
+}
+
+/// Requests that wait for the network or a speech model. Each gets a thread of its own, so the
+/// rest of the interface keeps working meanwhile.
+const SLOW: &[&str] = &[
+    "get_account_usage",
+    "list_rewrite_models",
+    "retry_unwritten",
+    "rewrite_text",
+    "transcribe_file",
+];
+
+fn answer(app: &Arc<App>, id: &Value, method: &str, params: Value) {
+    // A panic in a handler must not kill this thread: the process would stay alive, so
+    // the shell would not restart it, and every later request would hang.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| dispatch(app, method, params)));
+    match outcome {
+        Ok(Ok(result)) => write_line(&json!({ "id": id, "result": result })),
+        Ok(Err(error)) => write_line(&json!({ "id": id, "error": error })),
+        Err(_) => write_line(&json!({ "id": id, "error": "The speech engine hit an internal error." })),
     }
 }
 
@@ -90,6 +115,16 @@ pub(crate) fn dispatch(app: &Arc<App>, method: &str, params: Value) -> Result<Va
             Ok(Value::Null)
         }
         "get_status" => to_value(app.status()),
+        "get_problems" => to_value(app.problems()),
+        "get_unwritten" => to_value(app.unwritten()),
+        "retry_unwritten" => {
+            app.retry_unwritten()?;
+            to_value(app.unwritten())
+        }
+        "discard_unwritten" => {
+            app.discard_unwritten();
+            Ok(Value::Null)
+        }
         "list_models" => {
             let mut list = models::list(&app.models_dir(), &app.downloading());
             list.extend(models::cloud_list(app.has_api_key()));

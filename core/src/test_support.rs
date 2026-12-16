@@ -31,8 +31,15 @@ pub fn app() -> (Arc<App>, PathBuf) {
 pub fn app_with_hotkeys(
     register: impl Fn(usize, Option<&str>) -> Result<(), String> + Send + 'static,
 ) -> (Arc<App>, PathBuf) {
-    crate::rpc::set_quiet(true);
     let dir = temp_dir("app");
+    (Arc::new(App::new(dir.clone(), hotkeys(register))), dir)
+}
+
+/// A stand-in for the shortcut service, which lets `register` decide.
+pub fn hotkeys(
+    register: impl Fn(usize, Option<&str>) -> Result<(), String> + Send + 'static,
+) -> mpsc::Sender<HotkeyCmd> {
+    crate::rpc::set_quiet(true);
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         while let Ok(cmd) = rx.recv() {
@@ -42,5 +49,5 @@ pub fn app_with_hotkeys(
             };
         }
     });
-    (Arc::new(App::new(dir.clone(), tx)), dir)
+    tx
 }

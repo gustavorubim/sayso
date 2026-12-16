@@ -30,6 +30,8 @@ describe('listening indicator', () => {
 
     act(() => core.emit('status', { phase: 'transcribing' }))
     expect(text()).toBe('Writing')
+    act(() => core.emit('status', { phase: 'transcribing', message: 'Still writing.' }))
+    expect(text()).toBe('Still writing.')
 
     act(() => core.emit('status', { phase: 'rewriting' }))
     expect(text()).toBe('Polishing')

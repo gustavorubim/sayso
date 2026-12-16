@@ -89,13 +89,16 @@ Each shortcut has its own choice:
   headphones — the other side of a call, a video, a podcast — at the cursor, as it is said.
 - **Dictionary.** Fix names and jargon the model gets wrong, or define spoken shortcuts ("my address") that expand
   into longer text.
-- **Spoken line breaks.** Say "new line" or "new paragraph".
+- **Spoken line breaks.** Pause and say "new line" or "new paragraph". In the middle of a sentence, as in "a new line
+  of products", the words are simply written.
 - **Filler removal.** Optionally drop "um" and "uh".
+- **No lost words.** If your text cannot be written where the cursor is, or the cloud cannot be reached, Sayso keeps
+  it: open the window to copy the text or try the recording again.
 - **History.** The last 300 dictations, searchable, stored locally. Can be turned off.
 - **Listening indicator.** A small pill at the bottom of the screen shows your voice level and when text is being
   written. It never takes keyboard focus.
-- **Long recordings.** Anything over 25 seconds is split at pauses with a voice-activity model, so there is no length
-  limit in practice.
+- **Long recordings.** Dictate for up to 15 minutes at a time, or 4 hours when writing as you speak or capturing
+  computer audio. At the limit Sayso writes what it has and says so.
 - **Fast, and stays fast.** Recognition typically takes a fraction of a second, and Sayso asks the system to keep
   it that way while other programs are busy. See [Performance](#performance).
 - **Lives in the tray**, optionally starting at login, and tells you when an update is ready.
@@ -230,6 +233,7 @@ the rewrite shortcuts are not affected because they write at the end.
 
 - **Audio stays on your computer** unless you pick a cloud speech model. It is held in memory for the length of a
   dictation and never written to disk. With a cloud model, each recording is sent to OpenRouter to be transcribed.
+  A recording that could not be transcribed stays in memory until you try it again, throw it away or quit.
 - **The network is used for four things only:** downloading models from Hugging Face, checking GitHub for
   updates, and, only if you choose to, sending the transcribed text to OpenRouter for a rewrite or the recording
   to OpenRouter for a cloud model.
@@ -240,6 +244,7 @@ the rewrite shortcuts are not affected because they write at the end.
 - **Rewrite replies are not trusted.** Before a reply is written at your cursor, control characters are removed, it
   may not add line breaks you did not dictate, and a reply far longer than what you said is discarded.
 - **Dictations are kept out of clipboard history** and cloud clipboard sync.
+- **The log file holds errors only**, never what you dictate, and stays on your computer. Settings shows where it is.
 - **What you type stays yours.** To hear your shortcuts in front of every program, Sayso checks each key press on
   Windows against them. It does not keep or send any of it.
 - **The interface is locked down.** It runs sandboxed, cannot navigate away from the app, and can call only a fixed

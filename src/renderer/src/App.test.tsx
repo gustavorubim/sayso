@@ -110,11 +110,66 @@ describe('dictate screen', () => {
     expect(screen.getByText(/tidies the wording, then types/)).toBeTruthy()
     expect(screen.getByText(/what the computer is playing/)).toBeTruthy()
   })
+})
 
-  it('tells the person when a shortcut could not be registered', async () => {
-    const core = await start(withModel)
-    act(() => core.emit('hotkey-error', 'Could not register Ctrl+Shift+Space.'))
+describe('what needs attention', () => {
+  const taken = { 'shortcut-0': 'Could not register Ctrl+Shift+Space. Another app may be using it.' }
+
+  it('shows a shortcut that failed before the window was open, until it works', async () => {
+    const core = await start({ ...withModel, problems: taken })
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('A shortcut does not work. Could not register')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Change shortcuts' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy()
+    act(() => core.emit('problems-changed', {}))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('can be hidden, and comes back for something new', async () => {
+    const core = await start({ ...withModel, problems: { settings: 'The settings file was damaged.' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    act(() => core.emit('problems-changed', { settings: 'The settings file was damaged.', ...taken }))
     expect(screen.getByRole('alert').textContent).toContain('Could not register')
+  })
+
+  it('gives back words that could not be written', async () => {
+    const core = await start({ ...withModel, unwritten: { text: 'Do not lose me.', seconds: 0 } })
+    expect(await screen.findByText('Do not lose me.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(screen.queryByText('Do not lose me.')).toBeNull())
+    expect(core.callsTo('copy_text')).toEqual([{ text: 'Do not lose me.' }])
+    expect(core.callsTo('discard_unwritten')).toHaveLength(1)
+  })
+
+  it('tries a recording again, as often as it takes', async () => {
+    const core = await start(withModel)
+    core.unwritten = { text: '', seconds: 42 }
+    act(() => core.emit('unwritten-changed', null))
+    expect(await screen.findByText(/42 s of speech could not be turned into text/)).toBeTruthy()
+
+    core.retry = 'No connection.'
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('No connection.')
+
+    // Throwing a recording away cannot be undone, so it takes two clicks.
+    fireEvent.click(screen.getByRole('button', { name: 'Throw away' }))
+    expect(core.callsTo('discard_unwritten')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }))
+
+    core.retry = { text: 'Here I am.', seconds: 0 }
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Here I am.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('leads to the log file', async () => {
+    const core = await start(withModel)
+    await open('Settings')
+    fireEvent.click(screen.getByRole('button', { name: 'Show the file' }))
+    expect(core.shownLog).toBe(1)
   })
 })
 

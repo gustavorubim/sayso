@@ -111,6 +111,17 @@ export interface Status {
   message?: string
 }
 
+/** What somebody said that did not reach the cursor. */
+export interface Unwritten {
+  /** Transcribed, but not written. Can be empty. */
+  text: string
+  /** Seconds of audio that could not be transcribed and can be tried again. */
+  seconds: number
+}
+
+/** Things that need the person's attention, by what they are about (`settings`, `shortcut-0`…). */
+export type Problems = Record<string, string>
+
 export interface DownloadProgress {
   id: string
   downloaded: number
@@ -138,7 +149,8 @@ export interface CoreEvents {
   'settings-changed': Settings
   'history-changed': null
   'spending-changed': null
-  'hotkey-error': string
+  'problems-changed': Problems
+  'unwritten-changed': null
   engine: 'loading' | 'ready' | 'failed'
   'core-exit': string
 }
@@ -149,6 +161,11 @@ export interface CoreMethods {
   /** Lets go of every shortcut while a new one is being recorded, or takes them back. */
   pause_shortcuts: { params: { paused: boolean }; result: null }
   get_status: { params: void; result: Status }
+  get_problems: { params: void; result: Problems }
+  get_unwritten: { params: void; result: Unwritten | null }
+  /** Transcribes the audio that failed. Answers with what is there afterwards. */
+  retry_unwritten: { params: void; result: Unwritten | null }
+  discard_unwritten: { params: void; result: null }
   list_models: { params: void; result: ModelInfo[] }
   download_model: { params: { id: string }; result: null }
   cancel_download: { params: { id: string }; result: null }
@@ -189,4 +206,6 @@ export interface SttApi {
   /** Stores the OpenRouter API key, or removes it when empty. */
   setRewriteKey(key: string): Promise<{ persisted: boolean }>
   openExternal(url: string): void
+  /** Opens the folder with the log file. */
+  showLog(): void
 }

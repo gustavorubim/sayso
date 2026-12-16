@@ -42,7 +42,7 @@ function Overlay(): React.JSX.Element {
       {status.phase === 'transcribing' && (
         <>
           <span className="pill-spinner" aria-hidden="true" />
-          <span className="pill-text">Writing</span>
+          <span className="pill-text">{status.message ?? 'Writing'}</span>
         </>
       )}
       {status.phase === 'rewriting' && (

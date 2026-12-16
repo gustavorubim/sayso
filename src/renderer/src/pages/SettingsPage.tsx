@@ -178,6 +178,14 @@ export function SettingsPage(s: AppState): React.JSX.Element {
               {checking ? 'Checking…' : 'Check for updates'}
             </button>
           </Field>
+          <Field
+            label="Log file"
+            hint="Lists what went wrong, to help find a problem. It never contains what you dictate, and it stays on this computer."
+          >
+            <button type="button" className="btn" onClick={() => window.stt.showLog()}>
+              Show the file
+            </button>
+          </Field>
         </div>
       </section>
     </div>

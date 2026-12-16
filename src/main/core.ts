@@ -17,6 +17,8 @@ function corePath(): string {
 
 // Longer than the slowest legitimate call (a rewrite request allows 45 s).
 const CALL_TIMEOUT_MS = 90_000
+// Transcribing up to 15 minutes of audio again takes a while on a slow computer.
+const RETRY_TIMEOUT_MS = 20 * 60_000
 
 // An engine that stops within this long of starting counts as a failed start.
 const STABLE_AFTER_MS = 60_000
@@ -65,6 +67,7 @@ export class Core extends EventEmitter {
       for (const p of this.pending.values()) p.reject(new Error('The speech engine stopped.'))
       this.pending.clear()
       if (this.stopping) return
+      console.error(`[core] stopped with code ${code}`)
       this.emit('event', 'core-exit', `The speech engine stopped unexpectedly (code ${code}).`)
       // Give up only on an engine that keeps dying straight away. One that ran for a while
       // before stopping gets a fresh set of attempts, so a crash a day never adds up to
@@ -84,7 +87,8 @@ export class Core extends EventEmitter {
     try {
       msg = JSON.parse(line)
     } catch {
-      console.error('[core] unparseable line:', line)
+      // Not the line itself: it could hold what somebody dictated, and this goes to the log file.
+      console.error(`[core] unparseable line of ${line.length} characters`)
       return
     }
     if (msg.event) {
@@ -103,11 +107,12 @@ export class Core extends EventEmitter {
     const child = this.child
     if (!child) return Promise.reject(new Error('The speech engine is not running.'))
     const id = this.nextId++
+    const timeout = method === 'retry_unwritten' ? RETRY_TIMEOUT_MS : CALL_TIMEOUT_MS
     return new Promise<T>((resolve, reject) => {
       // Never wait forever: if the core stops answering, say so instead of hanging the UI.
       const timer = setTimeout(() => {
         if (this.pending.delete(id)) reject(new Error('The speech engine did not answer in time.'))
-      }, CALL_TIMEOUT_MS)
+      }, timeout)
       this.pending.set(id, {
         resolve: (value) => {
           clearTimeout(timer)

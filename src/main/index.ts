@@ -6,6 +6,7 @@ import {
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   Menu,
+  Notification,
   Tray,
   app,
   ipcMain,
@@ -16,14 +17,15 @@ import {
 } from 'electron'
 import trayIconPath from '../../resources/tray.png?asset'
 import appIconPath from '../../resources/icon.png?asset'
-import type { AppInfo, Settings, Status } from '../shared/types'
+import type { AppInfo, Problems, Settings, Status } from '../shared/types'
 import { Core } from './core'
+import { logFile, startLog } from './log'
 import { loadKey, saveKey } from './secrets'
 import { SMOKE_TEST, runSmokeTest } from './smoke'
 import { checkForUpdates, getUpdateState, installUpdate, startUpdates } from './updates'
 
 const OVERLAY_WIDTH = 380
-const OVERLAY_HEIGHT = 72
+const OVERLAY_HEIGHT = 100
 
 const core = new Core()
 let mainWindow: BrowserWindow | null = null
@@ -32,6 +34,10 @@ let tray: Tray | null = null
 let quitting = false
 let settings: Settings | null = null
 let overlayTimer: NodeJS.Timeout | null = null
+let phase: Status['phase'] = 'idle'
+let problems: Problems = {}
+/** Whether the main window has had its chance to open. Until then nothing counts as unseen. */
+let opened = false
 
 const startHidden = process.argv.includes('--hidden')
 
@@ -58,6 +64,10 @@ const RENDERER_METHODS = new Set([
   'get_default_settings',
   'pause_shortcuts',
   'get_status',
+  'get_problems',
+  'get_unwritten',
+  'retry_unwritten',
+  'discard_unwritten',
   'list_models',
   'download_model',
   'cancel_download',
@@ -101,6 +111,7 @@ function createMainWindow(): BrowserWindow {
   })
   win.once('ready-to-show', () => {
     if (!startHidden && !SMOKE_TEST) win.show()
+    opened = true
   })
   // Closing the window keeps the app listening in the tray.
   win.on('close', (event) => {
@@ -149,7 +160,7 @@ function showOverlay(): void {
   const { x, y, width, height } = display.workArea
   overlay.setBounds({
     x: Math.round(x + (width - OVERLAY_WIDTH) / 2),
-    y: Math.round(y + height - OVERLAY_HEIGHT - 28),
+    y: Math.round(y + height - OVERLAY_HEIGHT - 42),
     width: OVERLAY_WIDTH,
     height: OVERLAY_HEIGHT
   })
@@ -162,13 +173,15 @@ function hideOverlayAfter(ms: number): void {
 }
 
 function onStatus(status: Status): void {
+  phase = status.phase
   if (overlayTimer) clearTimeout(overlayTimer)
   const wanted = settings?.show_overlay !== false
   switch (status.phase) {
     case 'recording':
     case 'transcribing':
     case 'rewriting':
-      if (wanted) showOverlay()
+      // A message here means a shortcut was pressed too early, which would otherwise go unseen.
+      if (wanted || status.message) showOverlay()
       break
     case 'done':
       hideOverlayAfter(wanted ? 700 : 0)
@@ -176,7 +189,8 @@ function onStatus(status: Status): void {
     case 'error':
       // Errors are always shown: otherwise a failed dictation looks like nothing happened.
       showOverlay()
-      hideOverlayAfter(3200)
+      // Long enough to read it.
+      hideOverlayAfter(Math.min(9000, Math.max(3200, (status.message?.length ?? 0) * 60)))
       break
     default:
       overlay?.hide()
@@ -196,6 +210,29 @@ function applySettings(next: Settings): void {
   if (loginChanged && app.isPackaged && process.platform !== 'linux') {
     app.setLoginItemSettings({ openAtLogin: next.launch_at_login, args: ['--hidden'] })
   }
+}
+
+/** An engine that dies in the middle of a dictation never says how it ended. */
+function onCoreExit(): void {
+  if (phase !== 'recording' && phase !== 'transcribing' && phase !== 'rewriting') return
+  const status: Status = { phase: 'error', message: 'Sayso had to restart. Please say that again.' }
+  onStatus(status)
+  broadcast('status', status)
+}
+
+/** Says what needs attention when nobody would see it in the window. */
+function onProblems(next: Problems): void {
+  const fresh = Object.entries(next).filter(([about, text]) => problems[about] !== text)
+  problems = next
+  const unseen = startHidden || opened ? !mainWindow?.isVisible() : false
+  if (fresh.length === 0 || !unseen || SMOKE_TEST || !Notification.isSupported()) return
+  const notification = new Notification({
+    title: 'Sayso needs your attention',
+    body: fresh.map(([, text]) => text).join(' '),
+    icon: appIconPath
+  })
+  notification.on('click', showMainWindow)
+  notification.show()
 }
 
 function broadcast(event: string, payload: unknown): void {
@@ -295,10 +332,15 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
 
     app.setAppUserModelId('com.sayso.app')
+    startLog(app.getPath('userData'), app.getVersion())
+    process.on('uncaughtExceptionMonitor', (err) => console.error('[app] crashed:', err))
+    process.on('unhandledRejection', (reason) => console.error('[app] unhandled:', reason))
 
     core.on('event', (event: string, payload: unknown) => {
       if (event === 'status') onStatus(payload as Status)
       if (event === 'settings-changed') applySettings(payload as Settings)
+      if (event === 'problems-changed') onProblems(payload as Problems)
+      if (event === 'core-exit') onCoreExit()
       broadcast(event, payload)
     })
     // The core holds the API key in memory only, so hand it over on every (re)start.
@@ -324,6 +366,10 @@ if (!app.requestSingleInstanceLock()) {
     ipcMain.handle('app:info', (): AppInfo => ({ version: app.getVersion(), platform: process.platform }))
     ipcMain.on('app:open-external', (e, url: string) => {
       if (fromApp(e)) openExternal(url)
+    })
+    ipcMain.on('app:show-log', (e) => {
+      const file = logFile()
+      if (fromApp(e) && file) shell.showItemInFolder(file)
     })
     ipcMain.handle('app:update-state', () => getUpdateState())
     ipcMain.handle('app:check-updates', (e) => (fromApp(e) ? checkForUpdates() : getUpdateState()))

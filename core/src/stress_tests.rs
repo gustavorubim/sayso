@@ -265,7 +265,7 @@ fn a_reader_never_sees_a_half_written_settings_file() {
         0,
         "a reader saw a partially written settings file"
     );
-    assert_eq!(Settings::load(&path), settings);
+    assert_eq!(Settings::load(&path), (settings, None));
     let leftovers: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok())

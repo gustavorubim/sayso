@@ -1,6 +1,9 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::settings::{read_json, set_aside, Saved};
 
 pub const MAX_ITEMS: usize = 300;
 
@@ -21,11 +24,20 @@ pub struct HistoryItem {
     pub cost: Option<f64>,
 }
 
+/// Reads the history. Entries that cannot be read are skipped, and a file that cannot be read
+/// at all is set aside rather than overwritten by the next dictation.
 pub fn load(path: &Path) -> Vec<HistoryItem> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    match read_json(path) {
+        Saved::Missing => Vec::new(),
+        Saved::Value(Value::Array(entries)) => entries
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .collect(),
+        _ => {
+            set_aside(path);
+            Vec::new()
+        }
+    }
 }
 
 pub fn save(path: &Path, items: &[HistoryItem]) {
@@ -79,6 +91,23 @@ mod tests {
         assert!(load(&dir.join("absent.json")).is_empty());
         std::fs::write(dir.join("broken.json"), "[{").unwrap();
         assert!(load(&dir.join("broken.json")).is_empty());
+        assert!(
+            dir.join("broken.damaged.json").is_file(),
+            "it can still be rescued by hand"
+        );
+    }
+
+    #[test]
+    fn one_bad_entry_does_not_cost_the_others() {
+        let dir = crate::test_support::temp_dir("history");
+        let path = dir.join("history.json");
+        std::fs::write(
+            &path,
+            r#"[{"id":1,"text":"hello","model":"m","duration_ms":900,"words":1},{"id":"two"},7]"#,
+        )
+        .unwrap();
+        let loaded = load(&path);
+        assert_eq!((loaded.len(), loaded[0].text.as_str()), (1, "hello"));
     }
 
     #[test]

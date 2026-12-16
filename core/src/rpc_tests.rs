@@ -90,7 +90,7 @@ fn settings_round_trip_through_the_protocol() {
     assert_eq!(serde_json::from_value::<Settings>(saved).unwrap(), changed);
 
     // It is on disk, and a fresh start reads it back.
-    assert_eq!(Settings::load(&dir.join("settings.json")), changed);
+    assert_eq!(Settings::load(&dir.join("settings.json")), (changed, None));
 }
 
 #[test]

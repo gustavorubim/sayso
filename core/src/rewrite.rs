@@ -64,6 +64,10 @@ fn extract(response: &Value) -> Result<String, String> {
     if let Some(message) = response["error"]["message"].as_str() {
         return Err(format!("OpenRouter reported an error: {message}"));
     }
+    // The model ran out of room: the end of what was said would be missing.
+    if response["choices"][0]["finish_reason"] == "length" {
+        return Err("The rewrite was cut short, so it was not used.".into());
+    }
     let content = response["choices"][0]["message"]["content"]
         .as_str()
         .ok_or("OpenRouter sent a reply without any text.")?;
@@ -178,6 +182,13 @@ mod tests {
         assert!(extract(&err).unwrap_err().contains("No endpoints found"));
         assert!(extract(&json!({"choices": []})).is_err());
         assert!(extract(&json!({"choices": [{"message": {"content": "  "}}]})).is_err());
+    }
+
+    #[test]
+    fn a_reply_that_was_cut_short_is_not_used() {
+        let reply = |why: &str| json!({"choices": [{"finish_reason": why, "message": {"content": "Hello"}}]});
+        assert!(extract(&reply("length")).unwrap_err().contains("cut short"));
+        assert_eq!(extract(&reply("stop")).unwrap(), "Hello");
     }
 
     #[test]

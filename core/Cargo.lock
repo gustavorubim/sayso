@@ -1585,7 +1585,7 @@ dependencies = [
 
 [[package]]
 name = "sayso-core"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "arboard",
  "core-foundation",

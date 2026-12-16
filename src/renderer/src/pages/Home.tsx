@@ -73,7 +73,7 @@ export function HomePage(s: AppState): React.JSX.Element {
           />
           <p className="quiet">
             It works the same in any app: email, chat, documents, code editors.
-            {s.settings.voice_commands && ' Say “new line” or “new paragraph” to break the text.'}
+            {s.settings.voice_commands && ' Pause and say “new line” or “new paragraph” to break the text.'}
           </p>
         </section>
       )}
