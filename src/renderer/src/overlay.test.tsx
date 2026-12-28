@@ -38,6 +38,26 @@ describe('listening indicator', () => {
 
     act(() => core.emit('status', { phase: 'done' }))
     expect(text()).toBe('Done')
+    act(() => core.emit('status', { phase: 'done', message: 'Cancelled' }))
+    expect(text()).toBe('Cancelled')
+  })
+
+  it('counts what is still to be written', () => {
+    act(() => core.emit('status', { phase: 'recording', waiting: 2 }))
+    expect(text()).toBe('Listening2 to write')
+    act(() => core.emit('status', { phase: 'transcribing', waiting: 2 }))
+    expect(text()).toBe('Writing 2')
+    act(() => core.emit('status', { phase: 'transcribing', waiting: 1 }))
+    expect(text()).toBe('Writing')
+  })
+
+  it('keeps the bars when an earlier dictation is written while you speak', () => {
+    act(() => core.emit('status', { phase: 'idle' }))
+    act(() => core.emit('status', { phase: 'recording', waiting: 1 }))
+    act(() => core.emit('level', 5))
+    act(() => core.emit('status', { phase: 'recording' }))
+    const bars = [...document.querySelectorAll<HTMLElement>('.pill-bars i')]
+    expect(bars.at(-1)!.style.height).toBe('100%')
   })
 
   it('shows the reason when something went wrong', () => {
@@ -48,6 +68,7 @@ describe('listening indicator', () => {
   })
 
   it('draws the voice level as bars that never vanish and never overflow', () => {
+    act(() => core.emit('status', { phase: 'idle' }))
     act(() => core.emit('status', { phase: 'recording' }))
     const bars = (): string[] => [...document.querySelectorAll<HTMLElement>('.pill-bars i')].map((b) => b.style.height)
     expect(bars()).toHaveLength(13)
@@ -64,6 +85,7 @@ describe('listening indicator', () => {
 
   it('starts the bars from nothing on each new recording', () => {
     act(() => core.emit('level', 1))
+    act(() => core.emit('status', { phase: 'transcribing' }))
     act(() => core.emit('status', { phase: 'recording' }))
     const heights = [...document.querySelectorAll<HTMLElement>('.pill-bars i')].map((b) => b.style.height)
     expect(new Set(heights)).toEqual(new Set(['12%']))

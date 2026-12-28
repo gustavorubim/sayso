@@ -38,6 +38,10 @@ export interface Settings {
   rewrite_prompt: string
   capture_enabled: boolean
   capture_shortcut: string
+  /** Throws away the dictation being recorded or written. Empty when not set. */
+  cancel_shortcut: string
+  /** Writes the last dictation once more. Empty when not set. */
+  again_shortcut: string
 }
 
 export interface ModelInfo {
@@ -109,6 +113,8 @@ export type Phase = 'idle' | 'recording' | 'transcribing' | 'rewriting' | 'done'
 export interface Status {
   phase: Phase
   message?: string
+  /** How many dictations are finished but not written yet. Absent when there are none. */
+  waiting?: number
 }
 
 /** What somebody said that did not reach the cursor. */

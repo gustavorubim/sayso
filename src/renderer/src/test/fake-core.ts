@@ -40,7 +40,9 @@ export const DEFAULT_SETTINGS: Settings = {
   rewrite_model: 'anthropic/claude-haiku-5.5',
   rewrite_prompt: 'Fix typos.',
   capture_enabled: false,
-  capture_shortcut: 'Ctrl+Shift+Alt+KeyH'
+  capture_shortcut: 'Ctrl+Shift+Alt+KeyH',
+  cancel_shortcut: '',
+  again_shortcut: ''
 }
 
 export function model(id: string, name: string, extra: Partial<ModelInfo> = {}): ModelInfo {

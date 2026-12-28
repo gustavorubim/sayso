@@ -1,0 +1,9 @@
+[
+  {
+    "hour": 490000,
+    "transcribe": 0.01,
+    "rewrite": 0.002,
+    "seconds": 60.0,
+    "requests": 3
+  }
+]

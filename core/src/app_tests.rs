@@ -11,21 +11,32 @@ use crate::test_support::{hotkeys, temp_dir};
 #[derive(Default)]
 struct Target {
     received: Vec<String>,
-    answers: VecDeque<Result<(), String>>,
+    /// How each of them was to be written.
+    outputs: Vec<String>,
+    answers: VecDeque<Result<(), NotWritten>>,
 }
 
 type Shared = Arc<Mutex<Target>>;
 
+static NEVER: AtomicBool = AtomicBool::new(false);
+
 fn app_writing_to(answers: &[Result<(), &str>]) -> (Arc<App>, Shared) {
     let target: Shared = Arc::default();
-    target.lock().unwrap().answers = answers.iter().map(|a| a.map_err(str::to_string)).collect();
+    target.lock().unwrap().answers = answers
+        .iter()
+        .map(|a| a.map_err(|why| why.to_string().into()))
+        .collect();
     let deliver = {
         let target = target.clone();
-        move |text: &str, _: &str, _: bool| {
+        move |text: &str, output: &str, _: bool, go_on: &dyn Fn() -> bool| {
+            if !go_on() {
+                return Err(NotWritten::default());
+            }
             let mut target = target.lock().unwrap();
             let answer = target.answers.pop_front().unwrap_or(Ok(()));
             if answer.is_ok() {
                 target.received.push(text.to_string());
+                target.outputs.push(output.to_string());
             }
             answer
         }
@@ -52,8 +63,7 @@ fn second_of_sound() -> Vec<f32> {
 /// A dictation from press to release, and how it ended.
 fn dictate(app: &Arc<App>, recorder: Recorder) -> Result<bool, String> {
     app.fake_recorder(hotkey::PASTE, recorder);
-    let session = app.session.lock().unwrap().take().unwrap();
-    *app.phase.lock().unwrap() = Phase::Idle;
+    let session = app.flow.lock().unwrap().recording.take().unwrap();
     app.finish_session(session)
 }
 
@@ -132,13 +142,13 @@ fn several_failures_in_a_row_are_all_kept_within_a_limit() {
 fn writing_as_you_speak_goes_on_after_a_failure() {
     let (app, target) = app_writing_to(&[]);
     hears(&app, &[Ok("One."), Ok("Two."), Err("No connection."), Ok("Four.")]);
-    let mut answers = VecDeque::from([Ok(()), Err("Clipboard busy.".to_string())]);
+    let mut answers = VecDeque::from([Ok(()), Err(NotWritten::from("Clipboard busy.".to_string()))]);
     let mut deliver = |text: &str| {
         answers.pop_front().unwrap_or(Ok(()))?;
-        (app.deliver)(text, "paste", true)
+        (app.deliver)(text, "paste", true, &|| true)
     };
     let ended = AtomicBool::new(false);
-    let mut writer = LiveWriter::new(&app, &ended, &mut deliver);
+    let mut writer = LiveWriter::new(&app, &ended, &NEVER, &mut deliver);
     for _ in 0..4 {
         writer.write(&second_of_sound());
     }
@@ -157,7 +167,7 @@ fn once_speaking_is_over_one_failure_is_enough() {
     hears(&app, &[Err("No connection.")]); // a second attempt would panic
     let ended = AtomicBool::new(true);
     let mut deliver = |_: &str| Ok(());
-    let mut writer = LiveWriter::new(&app, &ended, &mut deliver);
+    let mut writer = LiveWriter::new(&app, &ended, &NEVER, &mut deliver);
     for _ in 0..3 {
         writer.write(&second_of_sound());
     }
@@ -170,7 +180,7 @@ fn without_the_voice_activity_model_the_audio_is_kept() {
     let (tx, rx) = mpsc::channel();
     tx.send(second_of_sound()).unwrap();
     drop(tx);
-    let outcome = app.live_worker(rx, &AtomicBool::new(true), &mut |_| Ok(()));
+    let outcome = app.live_worker(rx, &AtomicBool::new(true), &NEVER, &mut |_| Ok(()));
     assert!(outcome.error.unwrap().contains("voice-activity"));
     assert_eq!(outcome.failed_audio.len(), SAMPLE_RATE as usize);
 }
@@ -190,7 +200,7 @@ fn a_recording_that_ended_by_itself_is_written_and_says_why() {
 fn only_the_recording_that_ended_is_stopped() {
     let (app, _) = app_writing_to(&[]);
     app.fake_recording(hotkey::PASTE);
-    let id = app.session.lock().unwrap().as_ref().unwrap().id;
+    let id = app.flow.lock().unwrap().recording.as_ref().unwrap().id;
     app.recording_ended(id + 1);
     assert_eq!(app.status().phase, "recording", "another recording goes on");
     app.recording_ended(id);
@@ -224,4 +234,423 @@ fn problems_stay_until_they_are_solved() {
     assert_eq!(app.problems().len(), 2);
     app.set_problem("shortcut-0", None);
     assert_eq!(app.problems().len(), 1);
+}
+
+// ---- several dictations at once -------------------------------------------------------------
+
+/// Makes the speech model wait for a word on this channel before each answer, and answer with it.
+fn hears_when_told(app: &App) -> mpsc::Sender<&'static str> {
+    let (tx, rx) = mpsc::channel();
+    *app.fake_speech.lock().unwrap() = Some(Box::new(move |_| {
+        rx.recv().map(str::to_string).map_err(|e| e.to_string())
+    }));
+    tx
+}
+
+/// Waits for what another thread is about to do.
+#[track_caller]
+fn eventually(what: &str, happened: impl Fn() -> bool) {
+    for _ in 0..1000 {
+        if happened() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("did not happen: {what}");
+}
+
+/// Waits until the speech model has begun to think.
+#[track_caller]
+fn model_is_busy(app: &App) {
+    eventually("the model is asked", || app.fake_speech.try_lock().is_err());
+}
+
+/// Gives something that should not happen the time to happen.
+fn a_moment() {
+    std::thread::sleep(Duration::from_millis(60));
+}
+
+fn record(app: &App) {
+    app.fake_recorder(hotkey::PASTE, Recorder::fake(second_of_sound(), None));
+}
+
+fn say(app: &Arc<App>) {
+    record(app);
+    app.stop_recording(None);
+}
+
+fn stands(app: &App) -> (&'static str, usize) {
+    let status = app.status();
+    (status.phase, status.waiting)
+}
+
+/// An app whose dictation shortcut needs no Ctrl or Shift, so text can go out while it is held.
+fn app_with_a_plain_key() -> (Arc<App>, Shared) {
+    let (app, target) = app_writing_to(&[]);
+    app.settings.lock().unwrap().shortcut = "F13".into();
+    (app, target)
+}
+
+#[test]
+fn you_can_speak_again_while_the_last_one_is_written() {
+    let (app, target) = app_with_a_plain_key();
+    let speech = hears_when_told(&app);
+    say(&app);
+    assert_eq!(stands(&app), ("transcribing", 1));
+    record(&app);
+    assert_eq!(stands(&app), ("recording", 1));
+    app.stop_recording(None);
+    say(&app);
+    assert_eq!(stands(&app), ("transcribing", 3));
+    for word in ["One.", "Two.", "Three."] {
+        speech.send(word).unwrap();
+    }
+    eventually("all are written", || stands(&app) == ("idle", 0));
+    assert_eq!(target.lock().unwrap().received, ["One. ", "Two. ", "Three. "]);
+    assert_eq!(history(&app), ["Three.", "Two.", "One."]);
+}
+
+#[test]
+fn text_goes_out_while_you_speak_but_not_while_ctrl_is_held() {
+    // Held keys would turn the text into other shortcuts.
+    for (shortcut, mode, at_once) in [
+        ("F13", "hold", true),
+        ("Ctrl+Shift+Space", "toggle", true),
+        ("Ctrl+Shift+Space", "hold", false),
+    ] {
+        let (app, target) = app_writing_to(&[]);
+        {
+            let mut settings = app.settings.lock().unwrap();
+            settings.shortcut = shortcut.into();
+            settings.mode = mode.into();
+        }
+        let speech = hears_when_told(&app);
+        say(&app);
+        record(&app);
+        speech.send("One.").unwrap();
+        let written = || target.lock().unwrap().received == ["One. "];
+        if at_once {
+            eventually("written while speaking", written);
+        } else {
+            a_moment();
+            assert!(!written(), "{shortcut} is still held");
+        }
+        assert_eq!(app.status().phase, "recording");
+        app.cancel();
+        eventually("written in the end", written);
+    }
+}
+
+#[test]
+fn how_it_went_is_told_once_nobody_speaks() {
+    let (app, _) = app_with_a_plain_key();
+    let mut flow = Flow::default();
+    assert_eq!(flow.news().phase, "idle");
+    flow.wrote = true;
+    record(&app);
+    flow.recording = app.flow.lock().unwrap().recording.take();
+    assert_eq!(flow.news().phase, "recording");
+    flow.recording = None;
+    assert_eq!(flow.news().phase, "done");
+    assert_eq!(flow.news().phase, "idle", "only once");
+    flow.wrote = true;
+    flow.notes = vec!["Could not paste.".into()];
+    let news = flow.news();
+    assert_eq!(
+        (news.phase, news.message.as_deref()),
+        ("error", Some("Could not paste."))
+    );
+    assert_eq!(flow.news().phase, "idle", "only once");
+}
+
+#[test]
+fn a_failure_does_not_stop_the_ones_behind_it() {
+    let (app, target) = app_with_a_plain_key();
+    hears(&app, &[Err("No connection."), Ok("Two.")]);
+    say(&app);
+    say(&app);
+    eventually("both are done", || stands(&app) == ("idle", 0));
+    assert_eq!(target.lock().unwrap().received, ["Two. "]);
+    assert_eq!(app.unwritten().unwrap().seconds, 1.0);
+}
+
+#[test]
+fn only_so_many_can_wait() {
+    let (app, target) = app_with_a_plain_key();
+    let speech = hears_when_told(&app);
+    while !app.flow.lock().unwrap().is_full() {
+        say(&app);
+    }
+    let waiting = app.status().waiting;
+    assert!((2..20).contains(&waiting));
+    app.again();
+    app.toggle(Kind::Dictate, None);
+    assert_eq!(stands(&app), ("transcribing", waiting), "neither got in");
+    for _ in 0..waiting {
+        speech.send("Word.").unwrap();
+    }
+    eventually("all are written", || stands(&app) == ("idle", 0));
+    assert_eq!(target.lock().unwrap().received.len(), waiting);
+}
+
+#[test]
+fn writing_as_you_speak_waits_for_what_was_said_before() {
+    let (app, _) = app_with_a_plain_key();
+    let speech = hears_when_told(&app);
+    say(&app);
+    record(&app);
+    let id = app.flow.lock().unwrap().recording.as_ref().unwrap().id;
+    let turn = {
+        let app = app.clone();
+        std::thread::spawn(move || app.wait_for_turn(id, &NEVER))
+    };
+    a_moment();
+    assert!(!turn.is_finished(), "the first one is not written yet");
+    speech.send("One.").unwrap();
+    assert!(turn.join().unwrap());
+    // Its own turn has also come once it is finished and next in line.
+    app.stop_recording(None);
+    assert!(app.wait_for_turn(id, &NEVER));
+    assert!(!app.wait_for_turn(id, &AtomicBool::new(true)), "cancelled");
+    speech.send("Two.").unwrap();
+    eventually("done", || stands(&app) == ("idle", 0));
+}
+
+// ---- cancelling -----------------------------------------------------------------------------
+
+#[test]
+fn cancelling_drops_what_is_being_recorded_and_nothing_else() {
+    let (app, target) = app_with_a_plain_key();
+    let speech = hears_when_told(&app);
+    say(&app);
+    record(&app);
+    app.on_hotkey(hotkey::CANCEL, true);
+    app.on_hotkey(hotkey::CANCEL, false);
+    assert_eq!(stands(&app), ("transcribing", 1), "the first one goes on");
+    speech.send("One.").unwrap();
+    eventually("the first is written", || stands(&app) == ("idle", 0));
+    assert_eq!(target.lock().unwrap().received, ["One. "]);
+    assert_eq!(history(&app), ["One."]);
+}
+
+#[test]
+fn cancelling_does_not_wait_for_a_slow_answer() {
+    let (app, target) = app_with_a_plain_key();
+    let speech = hears_when_told(&app);
+    say(&app);
+    say(&app);
+    model_is_busy(&app);
+    app.cancel();
+    assert_eq!(stands(&app), ("idle", 0));
+    say(&app);
+    // The answer to the first question arrives after all, and must not end up at the cursor.
+    speech.send("Too late.").unwrap();
+    speech.send("Hello.").unwrap();
+    eventually("the new one is written", || stands(&app) == ("idle", 0));
+    a_moment();
+    assert_eq!(target.lock().unwrap().received, ["Hello. "]);
+    assert_eq!(history(&app), ["Hello."]);
+    assert_eq!(app.unwritten(), None);
+}
+
+#[test]
+fn a_cancelled_failure_is_not_kept_either() {
+    let (app, _) = app_with_a_plain_key();
+    let speech = hears_when_told(&app);
+    say(&app);
+    model_is_busy(&app);
+    app.cancel();
+    drop(speech); // the model fails
+    a_moment();
+    assert_eq!(app.unwritten(), None);
+    assert!(app.flow.lock().unwrap().notes.is_empty());
+}
+
+#[test]
+fn cancelling_with_nothing_to_cancel_does_nothing() {
+    let (app, target) = app_with_a_plain_key();
+    app.cancel();
+    hears(&app, &[Ok("Hello.")]);
+    say(&app);
+    eventually("written", || stands(&app) == ("idle", 0));
+    app.cancel();
+    assert_eq!(target.lock().unwrap().received, ["Hello. "]);
+}
+
+#[test]
+fn cancelling_while_writing_as_you_speak_keeps_only_what_is_written() {
+    let (app, target) = app_writing_to(&[]);
+    hears(&app, &[Ok("One."), Ok("Two.")]); // a third would panic
+    let (ended, cancelled) = (AtomicBool::new(false), AtomicBool::new(false));
+    let mut deliver = |text: &str| {
+        if text.starts_with("Two") {
+            cancelled.store(true, Ordering::SeqCst); // half-way
+        }
+        app.write_out(text, "paste", &cancelled)
+    };
+    let mut writer = LiveWriter::new(&app, &ended, &cancelled, &mut deliver);
+    for _ in 0..3 {
+        writer.write(&second_of_sound());
+    }
+    let outcome = writer.finish(0);
+    assert_eq!(target.lock().unwrap().received, ["One. "]);
+    assert_eq!((outcome.text.as_str(), outcome.undelivered.as_str()), ("One. ", ""));
+    assert!(outcome.failed_audio.is_empty());
+}
+
+// ---- writing the last one again -------------------------------------------------------------
+
+fn again(app: &Arc<App>) {
+    app.on_hotkey(hotkey::AGAIN, true);
+    app.on_hotkey(hotkey::AGAIN, false);
+    eventually("written again", || stands(app) == ("idle", 0));
+    assert_eq!(app.unwritten(), None);
+}
+
+#[test]
+fn the_last_dictation_can_be_written_again_the_same_way() {
+    let (app, target) = app_writing_to(&[]);
+    app.settings.lock().unwrap().save_history = false; // it does not need the history
+    hears(&app, &[Ok("One."), Ok("Two.")]);
+    speak(&app).unwrap();
+    app.fake_recorder(hotkey::TYPE, Recorder::fake(second_of_sound(), None));
+    app.stop_recording(None);
+    eventually("written", || stands(&app) == ("idle", 0));
+    again(&app);
+    again(&app);
+    let target = target.lock().unwrap();
+    assert_eq!(target.received, ["One. ", "Two. ", "Two. ", "Two. "]);
+    assert_eq!(target.outputs, ["paste", "keys", "keys", "keys"]);
+}
+
+#[test]
+fn after_a_restart_the_last_dictation_comes_from_the_history() {
+    let (app, target) = app_writing_to(&[]);
+    app.remember("Yesterday.", 1000, false, 0.0);
+    again(&app);
+    assert_eq!(target.lock().unwrap().received, ["Yesterday. "]);
+}
+
+#[test]
+fn with_nothing_to_write_again_it_says_so() {
+    let (app, target) = app_writing_to(&[]);
+    assert!(app.write_again(&NEVER).unwrap_err().contains("nothing to write again"));
+    // Also when the person has deleted it.
+    hears(&app, &[Ok("Secret.")]);
+    speak(&app).unwrap();
+    app.clear_history();
+    assert!(app.write_again(&NEVER).is_err());
+    assert_eq!(target.lock().unwrap().received, ["Secret. "]);
+}
+
+#[test]
+fn words_that_get_there_the_second_time_no_longer_need_attention() {
+    let (app, target) = app_writing_to(&[Err("Could not paste."), Err("Could not paste.")]);
+    hears(&app, &[Ok("Do not lose me.")]);
+    speak(&app).unwrap_err();
+    assert!(app.write_again(&NEVER).is_err());
+    assert_eq!(app.unwritten().unwrap().text, "Do not lose me.", "kept once, not twice");
+    assert_eq!(app.write_again(&NEVER), Ok(true));
+    assert_eq!(app.unwritten(), None);
+    assert_eq!(target.lock().unwrap().received, ["Do not lose me. "]);
+}
+
+// ---- going to another window ----------------------------------------------------------------
+
+fn moved_after(written: usize) -> NotWritten {
+    NotWritten {
+        why: "You went to another window, so Sayso stopped typing.".into(),
+        written,
+        moved: true,
+    }
+}
+
+#[test]
+fn only_what_was_not_typed_before_the_window_changed_is_kept() {
+    let (app, target) = app_writing_to(&[]);
+    target.lock().unwrap().answers = [Err(moved_after("Write ".len()))].into();
+    hears(&app, &[Ok("Write this down.")]);
+    let error = speak(&app).unwrap_err();
+    assert!(error.contains("another window") && error.contains(KEPT), "{error}");
+    assert_eq!(app.unwritten().unwrap().text, "this down.");
+    assert_eq!(history(&app), ["Write this down."]);
+    // Writing it again, in the right window, writes all of it and settles the matter.
+    assert_eq!(app.write_again(&NEVER), Ok(true));
+    assert_eq!(target.lock().unwrap().received, ["Write this down. "]);
+    assert_eq!(app.unwritten(), None);
+}
+
+#[test]
+fn while_speaking_the_rest_does_not_end_up_in_the_other_window() {
+    let (app, target) = app_writing_to(&[]);
+    target.lock().unwrap().answers = [Err(moved_after("One ".len()))].into();
+    hears(&app, &[Ok("One two."), Ok("Three.")]);
+    let ended = AtomicBool::new(false);
+    let mut deliver = |text: &str| app.write_out(text, "keys", &NEVER);
+    let mut writer = LiveWriter::new(&app, &ended, &NEVER, &mut deliver);
+    writer.write(&second_of_sound());
+    writer.write(&second_of_sound());
+    let outcome = writer.finish(0);
+    assert_eq!(target.lock().unwrap().received, ["Three. "]);
+    assert_eq!(outcome.undelivered, "two. ");
+    assert_eq!(outcome.text, "One two. Three. ");
+    assert!(outcome.error.unwrap().contains("another window"));
+}
+
+// ---- all of it at once ----------------------------------------------------------------------
+
+/// Speaks and cancels in a different order each round. Each recording carries its own number.
+/// Whatever happens, words arrive in the order they were spoken, none twice and none missing
+/// unless cancelled, and the app is ready for more at the end.
+#[test]
+fn a_busy_day_keeps_everything_in_order() {
+    for seed in 1..=40u64 {
+        let (app, target) = app_with_a_plain_key();
+        *app.fake_speech.lock().unwrap() = Some(Box::new(move |samples| {
+            let number = (samples[0] * 1000.0).round() as u64;
+            std::thread::sleep(Duration::from_micros(seed * number % 700));
+            Ok(format!("Word {number}."))
+        }));
+        let mut dice = seed;
+        let mut cancelled = false;
+        let mut spoken = Vec::new();
+        let mut speaking = None;
+        for number in 10..70 {
+            dice = dice.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            match (dice >> 33) % 8 {
+                0 if seed % 2 == 0 => {
+                    app.cancel();
+                    speaking = None;
+                    cancelled = true;
+                }
+                1 => std::thread::sleep(Duration::from_micros((dice >> 40) % 900)),
+                2..=4 => {
+                    app.stop_recording(None);
+                    spoken.extend(speaking.take());
+                }
+                _ if speaking.is_none() && !app.flow.lock().unwrap().is_full() => {
+                    let samples = vec![number as f32 / 1000.0; SAMPLE_RATE as usize];
+                    app.fake_recorder(hotkey::PASTE, Recorder::fake(samples, None));
+                    speaking = Some(number);
+                }
+                _ => {}
+            }
+        }
+        app.stop_recording(None);
+        spoken.extend(speaking);
+        eventually("the queue runs empty", || stands(&app) == ("idle", 0));
+        let received = target.lock().unwrap().received.clone();
+        let written: Vec<u64> = received
+            .iter()
+            .map(|text| text.trim_start_matches("Word ").trim_end_matches(". ").parse().unwrap())
+            .collect();
+        assert!(!written.is_empty() || cancelled, "seed {seed}");
+        if cancelled {
+            assert!(written.is_sorted_by(|a, b| a < b), "seed {seed}: {written:?}");
+            assert!(written.iter().all(|n| spoken.contains(n)), "seed {seed}: {written:?}");
+        } else {
+            assert_eq!(written, spoken, "seed {seed}");
+        }
+        assert_eq!(app.unwritten(), None, "seed {seed}");
+    }
 }

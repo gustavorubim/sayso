@@ -51,6 +51,28 @@ export function SettingsPage(s: AppState): React.JSX.Element {
         <ShortcutGrid s={s} />
         <div className="panel">
           <Field
+            label="Cancel"
+            hint="Throws away what you are saying. If you have finished speaking, it stops the writing instead."
+          >
+            <ShortcutInput
+              name="Cancel"
+              value={settings.cancel_shortcut}
+              removable
+              onChange={(shortcut) => update({ cancel_shortcut: shortcut })}
+            />
+          </Field>
+          <Field
+            label="Write the last one again"
+            hint="For when the cursor was in the wrong place, or you need the same words twice."
+          >
+            <ShortcutInput
+              name="Write the last one again"
+              value={settings.again_shortcut}
+              removable
+              onChange={(shortcut) => update({ again_shortcut: shortcut })}
+            />
+          </Field>
+          <Field
             label="When text is written"
             hint={
               settings.timing === 'live'

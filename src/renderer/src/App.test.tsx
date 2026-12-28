@@ -68,7 +68,9 @@ describe('dictate screen', () => {
     const core = await start(withModel)
     act(() => core.emit('status', { phase: 'recording' }))
     expect(screen.getByText('Listening…')).toBeTruthy()
-    act(() => core.emit('status', { phase: 'transcribing' }))
+    act(() => core.emit('status', { phase: 'recording', waiting: 2 }))
+    expect(screen.getByText('Listening… (2 still to write)')).toBeTruthy()
+    act(() => core.emit('status', { phase: 'transcribing', waiting: 1 }))
     expect(screen.getByText('Writing…')).toBeTruthy()
     act(() => core.emit('status', { phase: 'rewriting' }))
     expect(screen.getByText('Polishing the wording…')).toBeTruthy()
@@ -100,7 +102,9 @@ describe('dictate screen', () => {
         rewrite_enabled: true,
         capture_enabled: true,
         typing_shortcut: 'MouseBack',
-        typing_rewrite_shortcut: 'F14'
+        typing_rewrite_shortcut: 'F14',
+        cancel_shortcut: 'F16',
+        again_shortcut: 'F17'
       },
       history: [{ id: Date.now(), text: 'Buy milk.', model: 'fast', duration_ms: 1200, words: 2, rewritten: false }]
     })
@@ -109,6 +113,8 @@ describe('dictate screen', () => {
     expect(screen.getByText(/types your words key by key/)).toBeTruthy()
     expect(screen.getByText(/tidies the wording, then types/)).toBeTruthy()
     expect(screen.getByText(/what the computer is playing/)).toBeTruthy()
+    expect(screen.getByText(/throws away what you are saying/)).toBeTruthy()
+    expect(screen.getByText(/writes your last dictation again/)).toBeTruthy()
   })
 })
 
@@ -588,6 +594,21 @@ describe('settings', () => {
       fireEvent.click(card('Type').getByRole('button', { name: /^Remove/ }))
       await waitFor(() => expect(lastSave(core)?.typing_shortcut).toBe(''))
       expect(await card('Type').findByText('Not set')).toBeTruthy()
+    })
+
+    it('sets and removes the ones for cancelling and writing again', async () => {
+      const core = await inSettings()
+      for (const [name, setting, code] of [
+        ['Cancel', 'cancel_shortcut', 'F16'],
+        ['Write the last one again', 'again_shortcut', 'F17']
+      ] as const) {
+        fireEvent.click(screen.getByRole('button', { name: `Set the shortcut: ${name}` }))
+        await screen.findByText(/^Press keys/)
+        fireEvent.keyDown(window, { code })
+        await waitFor(() => expect(lastSave(core)?.[setting]).toBe(code))
+        fireEvent.click(await screen.findByRole('button', { name: `Remove the shortcut: ${name}` }))
+        await waitFor(() => expect(lastSave(core)?.[setting]).toBe(''))
+      }
     })
 
     it('turns rewriting on from here, or leads to where the key is added', async () => {

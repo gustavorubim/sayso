@@ -14,7 +14,7 @@
 │  rpc thread:   requests from Electron (rpc.rs)            │
 │  workers:      recording (audio.rs) · transcription       │
 │                (engine.rs) · downloads (download.rs)      │
-│  state:        app.rs — idle → recording → transcribing   │
+│  state:        app.rs · queue.rs (what is written when)   │
 └───────────────────────────────────────────────────────────┘
 ```
 
@@ -36,19 +36,25 @@ event loop, and a crash in native code cannot take the interface down with it. E
 5. `textproc.rs` applies filler removal, spoken line breaks, and dictionary replacements.
 6. `paste.rs` puts the text on the clipboard, sends the paste keystroke, and restores the clipboard.
 
+One dictation can be recorded while earlier ones go through steps 4–6. `app/queue.rs` keeps them in a queue, and one
+thread writes them in the order they were spoken. Results are announced when nobody is speaking. Cancelling drops the
+recording or, without one, everything still to be written; a thread that is waiting for a slow model is left behind and
+its answer ignored. Text is held back while Ctrl, Shift, Alt or Win is held to record the next dictation.
+
 Variations on this path:
 
 - **Writing as you speak.** The recorder also streams 16 kHz audio to a worker (`App::live_worker`) that runs the
   voice-activity model on it and performs steps 4–6 for each utterance as soon as the speaker pauses.
 - **Shortcut slots.** `hotkey.rs` has one slot for each thing a shortcut can do: paste, type, the same two with a
-  rewrite, and computer audio. Any slot can hold keys or, on Windows, a mouse button, which `mouse.rs` watches with a
+  rewrite, computer audio, cancel, and write again. Any slot can hold keys or, on Windows, a mouse button, which `mouse.rs` watches with a
   low-level hook that exists only while one is in use. While the interface records a new shortcut it sends
   `pause_shortcuts`, so keys that are already taken reach the window. A pause ends by itself after a minute.
 - **Programs that take every key** (Windows). A registered shortcut is silent while another program keeps all keys with
   a keyboard hook. `keyboard.rs` therefore also watches the shortcut keys with a hook of its own and renews it twice a
   second, because the newest hook is asked first. It compares each key with the shortcuts and passes on everything
   else; nothing typed is kept.
-- **Typing shortcuts.** In step 6, `keys.rs` types the text key by key instead of pasting it.
+- **Typing shortcuts.** In step 6, `keys.rs` types the text key by key instead of pasting it. On Windows it looks at the
+  window in front before each character and stops when that changes. The rest is kept (see below).
 - **Computer audio.** This shortcut records the default output device (a WASAPI loopback on Windows)
   through the same live path. Audio is streamed to the worker and dropped, so memory stays flat on long calls.
 - **Rewrite shortcuts.** Between steps 5 and 6, `rewrite.rs` sends the text to OpenRouter and the reply is delivered

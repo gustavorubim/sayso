@@ -54,6 +54,10 @@ pub struct Settings {
     /// Whether the third shortcut, which transcribes the computer's own sound, is active.
     pub capture_enabled: bool,
     pub capture_shortcut: String,
+    /// Throws away the dictation that is being recorded or written. Empty when not set.
+    pub cancel_shortcut: String,
+    /// Writes the last dictation once more. Empty when not set.
+    pub again_shortcut: String,
 }
 
 pub const DEFAULT_REWRITE_PROMPT: &str = "Fix typos, grammar and punctuation. Rephrase where it makes the text \
@@ -102,6 +106,8 @@ impl Default for Settings {
             } else {
                 "Ctrl+Shift+Alt+KeyH".into()
             },
+            cancel_shortcut: String::new(),
+            again_shortcut: String::new(),
         }
     }
 }
@@ -116,6 +122,8 @@ impl Settings {
         slots[hotkey::CAPTURE] = set(self.capture_enabled, &self.capture_shortcut);
         slots[hotkey::TYPE] = set(true, &self.typing_shortcut);
         slots[hotkey::TYPE_REWRITE] = set(self.rewrite_enabled, &self.typing_rewrite_shortcut);
+        slots[hotkey::CANCEL] = set(true, &self.cancel_shortcut);
+        slots[hotkey::AGAIN] = set(true, &self.again_shortcut);
         slots
     }
 
@@ -132,6 +140,14 @@ impl Settings {
             hotkey::TYPE_REWRITE => self.typing_rewrite_mode == "hold",
             _ => false,
         }
+    }
+
+    /// Whether Ctrl, Shift, Alt or Win is held down for as long as a shortcut slot records.
+    pub fn holds_modifiers(&self, slot: usize) -> bool {
+        self.holds(slot)
+            && self.shortcuts()[slot]
+                .as_ref()
+                .is_some_and(|shortcut| shortcut.contains('+'))
     }
 
     /// How to write text from a recording that the given shortcut slot started.
@@ -451,12 +467,17 @@ mod tests {
     #[test]
     fn shortcut_slots_follow_the_feature_switches() {
         let mut s = Settings::default();
-        assert_eq!(s.shortcuts(), [Some(s.shortcut.clone()), None, None, None, None]);
+        assert_eq!(
+            s.shortcuts(),
+            [Some(s.shortcut.clone()), None, None, None, None, None, None]
+        );
         s.typing_rewrite_shortcut = "F14".into();
         assert_eq!(s.shortcuts()[hotkey::TYPE_REWRITE], None, "rewriting is off");
         s.rewrite_enabled = true;
         s.capture_enabled = true;
         s.typing_shortcut = "MouseBack".into();
+        s.cancel_shortcut = "F16".into();
+        s.again_shortcut = "F17".into();
         assert_eq!(
             s.shortcuts(),
             [
@@ -465,6 +486,8 @@ mod tests {
                 Some(s.capture_shortcut.clone()),
                 Some("MouseBack".into()),
                 Some("F14".into()),
+                Some("F16".into()),
+                Some("F17".into()),
             ]
         );
         s.rewrite_shortcut.clear();

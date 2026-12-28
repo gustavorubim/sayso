@@ -934,6 +934,12 @@ select {
   transition: height 60ms linear;
 }
 
+.pill-waiting {
+  color: #f8a88c;
+  font-weight: 500;
+  font-size: 13px;
+}
+
 .pill-spinner {
   width: 14px;
   height: 14px;
