@@ -3,6 +3,46 @@
 //! The simpler way to type (`paste.rs`) hands whole characters to the system, and programs
 //! that read the keyboard directly do not see those. Here every character becomes the keys
 //! that produce it on the current keyboard layout.
+//!
+//! Long text takes a while this way, so it stops when the person goes to another window: the
+//! rest would land there, and a line break could send a message.
+
+use crate::paste::NotWritten;
+
+/// Types `text` character by character with `send`, as long as `go_on` agrees and the same
+/// window stays in front. `front` says which one is, or `None` between two windows.
+#[cfg(any(windows, test))]
+fn one_by_one(
+    text: &str,
+    front: &dyn Fn() -> Option<isize>,
+    go_on: &dyn Fn() -> bool,
+    send: &mut dyn FnMut(char) -> Result<(), String>,
+) -> Result<(), NotWritten> {
+    // For a moment during a switch, no window is in front.
+    let settled = || {
+        for _ in 0..50 {
+            if let Some(window) = front() {
+                return Some(window);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        None
+    };
+    let target = settled();
+    for (written, c) in text.char_indices() {
+        let stopped = |why: String, moved| NotWritten { why, written, moved };
+        if !go_on() {
+            return Err(stopped(String::new(), false));
+        }
+        // Without any window at the start there is nothing to compare with.
+        if target.is_some() && front() != target && settled() != target {
+            let why = "You went to another window, so Sayso stopped typing.";
+            return Err(stopped(why.into(), true));
+        }
+        send(c).map_err(|why| stopped(why, false))?;
+    }
+    Ok(())
+}
 
 /// The closest thing a plain keyboard can type, for characters most layouts have no key for.
 #[cfg(windows)]
@@ -35,8 +75,8 @@ fn plain(c: char) -> Option<&'static str> {
 pub use windows_keys::type_text;
 
 #[cfg(not(windows))]
-pub fn type_text(text: &str) -> Result<(), String> {
-    crate::paste::deliver(text, "type", false)
+pub fn type_text(text: &str, go_on: &dyn Fn() -> bool) -> Result<(), NotWritten> {
+    crate::paste::deliver(text, "type", false, go_on)
 }
 
 #[cfg(windows)]
@@ -49,7 +89,11 @@ mod windows_keys {
         INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, KEYEVENTF_UNICODE,
         MAPVK_VK_TO_VSC, VK_CAPITAL, VK_CONTROL, VK_MENU, VK_SHIFT,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, GA_ROOTOWNER,
+    };
+
+    use crate::paste::{wait_for_modifiers, NotWritten, PATIENCE};
 
     /// Time between key events. Programs that pass keys on to another computer lose or
     /// reorder them when they come faster than a person could type.
@@ -150,10 +194,25 @@ mod windows_keys {
         unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut())) }
     }
 
-    pub fn type_text(text: &str) -> Result<(), String> {
+    /// The window in front. A menu or dialog counts as the window it belongs to.
+    pub fn front() -> Option<isize> {
+        let window = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) } as isize;
+        (window != 0).then_some(window)
+    }
+
+    pub fn type_text(text: &str, go_on: &dyn Fn() -> bool) -> Result<(), NotWritten> {
         let layout = current_layout();
         let caps = unsafe { GetKeyState(VK_CAPITAL as i32) } & 1 != 0;
-        for stroke in plan(text, layout) {
+        let mut patience = PATIENCE;
+        super::one_by_one(text, &front, go_on, &mut |c| {
+            // The person may have pressed Ctrl or Shift in the meantime.
+            wait_for_modifiers(&mut patience);
+            type_strokes(plan(c.encode_utf8(&mut [0; 4]), layout), caps)
+        })
+    }
+
+    fn type_strokes(strokes: Vec<Stroke>, caps: bool) -> Result<(), String> {
+        for stroke in strokes {
             match stroke {
                 Stroke::Key { vk, scan, shift, altgr } => {
                     // Caps Lock turns Shift around, for letters only.
@@ -211,6 +270,64 @@ mod windows_keys {
     }
 }
 
+#[cfg(test)]
+mod stopping_tests {
+    use std::cell::{Cell, RefCell};
+
+    use super::*;
+
+    /// Types "one two" and calls `after` with each number of characters typed so far.
+    fn type_with(
+        front: &dyn Fn(usize) -> Option<isize>,
+        go_on: &dyn Fn(usize) -> bool,
+    ) -> (String, Result<(), NotWritten>) {
+        let typed = RefCell::new(String::new());
+        let so_far = || typed.borrow().chars().count();
+        let result = one_by_one("één twee", &|| front(so_far()), &|| go_on(so_far()), &mut |c| {
+            typed.borrow_mut().push(c);
+            Ok(())
+        });
+        (typed.into_inner(), result)
+    }
+
+    #[test]
+    fn everything_is_typed_while_the_window_stays() {
+        assert_eq!(type_with(&|_| Some(1), &|_| true), ("één twee".into(), Ok(())));
+        // Nothing to compare with, such as on a system that does not say.
+        assert_eq!(type_with(&|_| None, &|_| true).0, "één twee");
+    }
+
+    #[test]
+    fn typing_stops_when_another_window_comes_to_the_front() {
+        let (typed, result) = type_with(&|n| Some(if n < 4 { 1 } else { 2 }), &|_| true);
+        let stopped = result.unwrap_err();
+        assert_eq!(typed, "één ");
+        assert!(stopped.moved);
+        assert_eq!(
+            &"één twee"[stopped.written..],
+            "twee",
+            "counted in bytes, not characters"
+        );
+    }
+
+    #[test]
+    fn a_moment_without_any_window_is_not_a_switch() {
+        let looks = Cell::new(0);
+        let front = |n: usize| {
+            looks.set(looks.get() + usize::from(n == 4));
+            (n != 4 || looks.get() > 3).then_some(1)
+        };
+        assert_eq!(type_with(&front, &|_| true), ("één twee".into(), Ok(())));
+    }
+
+    #[test]
+    fn typing_stops_at_once_when_cancelled() {
+        let (typed, result) = type_with(&|_| Some(1), &|n| n < 2);
+        assert_eq!(typed, "éé");
+        assert!(!result.unwrap_err().moved);
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::windows_keys::*;
@@ -250,6 +367,66 @@ mod tests {
         assert_eq!(plan("日", current_layout()), [Stroke::Character('日' as u16)]);
     }
 
+    /// Opens real windows, so it needs a desktop session and takes the focus. CI runs it on
+    /// Windows: `cargo test on_a_desktop -- --ignored --test-threads=1`
+    #[test]
+    #[ignore]
+    fn typing_notices_a_real_window_on_a_desktop() {
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_F24};
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+        let open = |owner: HWND| unsafe {
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            let window = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                class.as_ptr(),
+                WS_POPUP | WS_VISIBLE,
+                0,
+                0,
+                50,
+                50,
+                owner,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!window.is_null());
+            for _ in 0..40 {
+                // Windows lets a program come to the front only after some input.
+                keybd_event(VK_F24 as u8, 0, 0, 0);
+                keybd_event(VK_F24 as u8, 0, KEYEVENTF_KEYUP, 0);
+                SetForegroundWindow(window);
+                if GetForegroundWindow() == window {
+                    return window;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            panic!("the test window did not come to the front");
+        };
+        let none = std::ptr::null_mut();
+        let first = open(none);
+        assert_eq!(front(), Some(first as isize));
+        let mut typed = String::new();
+        let mut opened = Vec::new();
+        let stopped = super::one_by_one("one two three", &front, &|| true, &mut |c| {
+            typed.push(c);
+            match typed.as_str() {
+                "one" => opened.push(open(first)), // a dialog of the same program
+                "one two" => opened.push(open(none)),
+                _ => {}
+            }
+            Ok(())
+        })
+        .unwrap_err();
+        assert_eq!(typed, "one two");
+        assert!(stopped.moved);
+        for window in opened.into_iter().chain([first]) {
+            unsafe { DestroyWindow(window) };
+        }
+    }
+
     /// Sends real key events and catches them before any window sees them, so it needs a
     /// desktop session: `cargo test real_keys -- --ignored`
     #[test]
@@ -276,7 +453,7 @@ mod tests {
         unsafe {
             let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(catch), GetModuleHandleW(std::ptr::null()), 0);
             assert!(!hook.is_null());
-            let typing = std::thread::spawn(move || type_text(text));
+            let typing = std::thread::spawn(move || type_text(text, &|| true));
             let mut msg: MSG = std::mem::zeroed();
             while !typing.is_finished() {
                 PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE);

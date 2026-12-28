@@ -28,7 +28,11 @@ pub const CAPTURE: usize = 2;
 pub const TYPE: usize = 3;
 /// The same, tidied by a language model first.
 pub const TYPE_REWRITE: usize = 4;
-pub const SLOTS: usize = 5;
+/// Throw away what is being recorded or written.
+pub const CANCEL: usize = 5;
+/// Write the last dictation once more.
+pub const AGAIN: usize = 6;
+pub const SLOTS: usize = 7;
 
 /// Shortcuts come back by themselves this long after a pause, in case nobody ends it.
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);

@@ -5,6 +5,18 @@ follow [Semantic Versioning](https://semver.org).
 
 ## Unreleased
 
+### Added
+
+- Speak again without waiting: the next dictation can start while the last one is still being written. Everything is
+  written in the order you said it
+- A shortcut to cancel a dictation, while you speak or before it is written
+- A shortcut to write the last dictation again
+
+### Changed
+
+- Typing key by key stops when you go to another window (on Windows), so the rest does not end up there. Sayso keeps
+  what is missing
+
 ### Fixed
 
 - One unreadable entry in the record of cloud costs no longer empties the whole record

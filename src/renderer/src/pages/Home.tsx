@@ -23,7 +23,8 @@ export function HomePage(s: AppState): React.JSX.Element {
               : 'Press the shortcut and speak. Press it again, and your words are typed where the cursor is.'}
         </h1>
         <p className="hero-state" aria-live="polite">
-          {s.status.phase === 'recording' && 'Listening…'}
+          {s.status.phase === 'recording' &&
+            (s.status.waiting ? `Listening… (${s.status.waiting} still to write)` : 'Listening…')}
           {s.status.phase === 'transcribing' && 'Writing…'}
           {s.status.phase === 'rewriting' && 'Polishing the wording…'}
           {!live && active && s.engine === 'loading' && `Loading ${active.name}…`}
@@ -55,6 +56,16 @@ export function HomePage(s: AppState): React.JSX.Element {
         {active && s.settings.rewrite_enabled && s.settings.typing_rewrite_shortcut && (
           <p className="hero-second">
             <Keys shortcut={s.settings.typing_rewrite_shortcut} /> tidies the wording, then types it key by key.
+          </p>
+        )}
+        {active && s.settings.cancel_shortcut && (
+          <p className="hero-second">
+            <Keys shortcut={s.settings.cancel_shortcut} /> throws away what you are saying.
+          </p>
+        )}
+        {active && s.settings.again_shortcut && (
+          <p className="hero-second">
+            <Keys shortcut={s.settings.again_shortcut} /> writes your last dictation again.
           </p>
         )}
       </section>

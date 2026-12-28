@@ -58,9 +58,14 @@ impl Recorder {
         self.stop.clone()
     }
 
+    /// Stops capture. The recording can be collected later with `finish`.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
     /// Stops capture and returns the recording.
     pub fn finish(self) -> Result<Recording, String> {
-        self.stop.store(true, Ordering::SeqCst);
+        self.stop();
         self.handle.join().map_err(|_| "The audio thread crashed".to_string())?
     }
 }

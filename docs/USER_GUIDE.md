@@ -49,7 +49,9 @@ nothing appears after you dictate, or when an app or a form does not allow pasti
 | Accents and symbols | Kept exactly | On Windows, those your keyboard has no key for become the nearest plain one: `é` → `e`, `—` → `-` |
 | "New line" | A line break inside the text | The Enter key, which sends the message in many chat apps |
 
-While Sayso types, leave the cursor where it is: the keys go to whichever window is in front.
+While Sayso types, leave the cursor where it is. If you go to another window on Windows, it stops, so that the rest
+does not end up there. Open Sayso to copy what is missing, or go back and
+[write it again](#cancel-or-write-it-again).
 
 Only **Paste** is ready from the start. To add **Type**, open **Settings**, click **Set** on the Type card and press
 the keys you want, or a mouse button on Windows.
@@ -73,12 +75,26 @@ Each shortcut has its own choice:
 - **Hold to talk:** hold it, speak, let go. Best for a sentence or two.
 - **Press on/off:** press once to start and again to stop. Best for longer dictation.
 
+You do not have to wait for the text before you speak again. Sayso writes everything in the order you said it, and the
+indicator shows how much is still to come.
+
+### Cancel, or write it again
+
+Two more shortcuts are there if you want them. Set them under **Settings**:
+
+- **Cancel** throws away what you are saying. If you have already finished, it stops everything that is not written yet.
+  Words that are already at the cursor stay there.
+- **Write the last one again** puts your last dictation at the cursor once more, for when the cursor was in the wrong
+  place.
+
 ## Features
 
 - **Four global shortcuts.** Paste your words or type them key by key, as spoken or tidied by a language model. Set
   only the ones you want. Each has its own keys, or a spare mouse button on Windows, and its own choice between holding
   to talk and pressing to start and stop.
 - **Text lands at the cursor.** [Pasted in one go or typed key by key](#paste-or-type), or just copied.
+- **Keep talking.** Start the next dictation while the last one is still being written. Change your mind and cancel it,
+  or have the last one written again.
 - **Write as you speak.** Optionally, each sentence is typed as soon as you pause, while you keep talking, instead of
   everything arriving at the end.
 - **Choose your model.** Ten speech models in a dropdown; picking one downloads it from Hugging Face with progress,
