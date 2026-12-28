@@ -94,7 +94,7 @@ function OpenTranscript({ s, summary, progress, onBack }: OpenProps): React.JSX.
         {!running && summary.note && <p>{summary.note}</p>}
       </header>
 
-      <section className="block panel">
+      <section className="block panel transcript-panel">
         {running ? (
           <div className="transcript-running">
             {listening ? (
@@ -226,7 +226,7 @@ export function TranscriptsPage(s: AppState): React.JSX.Element {
         </p>
       </header>
 
-      <section className="block panel">
+      <section className="block panel transcript-panel">
         <div className="attention-actions">
           <button
             type="button"
