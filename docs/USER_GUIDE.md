@@ -131,7 +131,22 @@ models**; with Parakeet Ultra, an hour of speech takes a few minutes on a recent
 - **Copy the text**, **Save with times**, or **Save as subtitles** (`.srt`), which video players and editors can open.
 - MP3, M4A, WAV, FLAC, OGG, MP4, MOV, MKV and WebM files work. Opus sound, which many voice messages use, does not yet.
 - Transcripts stay on this computer until you delete them, also when history is turned off.
-- With a cloud model the whole recording is sent and billed; the page says so before you choose a file.
+- With a cloud model everything that is said is sent and billed; the page says so before you start.
+
+### Both sides of a call
+
+**Write down a call…** listens to your microphone and to everything the computer plays, and writes both down with a
+name: **You** and **Others**. It works with any calling app, in the browser too. The tray menu can start and end it as
+well, and the tray icon says so while it listens.
+
+- **Tell the others first.** In many places the law says so. Sayso asks you every time before it starts.
+- **Wear headphones if you can.** Without them the microphone also hears the others. Sayso leaves out what it
+  recognizes as an echo, but a few words may slip through.
+- Everybody else is **Others**: Sayso does not tell them apart. Music and videos you play are written down too.
+- If you unplug a headset, Sayso goes on with the default microphone.
+- **End** stops listening at once. The last sentences are still written down; **Stop** leaves them out.
+- A call can be four hours long. Only the words are kept, never the sound.
+- It needs the same as [computer audio](#settings): Windows, macOS 14.6 or newer, or Linux with a "Monitor" input.
 
 ## Speech models
 
@@ -262,7 +277,7 @@ A keypad with four keys fits well: one for each way to dictate.
 
 **Computer audio** (off by default, `Ctrl+Shift+Alt+H`) transcribes what your default sound output is playing
 rather than the microphone, so on a call it writes the other people, not you. It works on Windows, and on Linux
-when the sound system exposes a "Monitor" input; it is not available on macOS yet. Tell people before you
+when the sound system exposes a "Monitor" input, and on macOS 14.6 and newer. Tell people before you
 transcribe a conversation with them; in many places the law requires it.
 
 While writing as you speak, shortcuts made of keys always use press-to-start and press-to-stop. Text is typed while you
@@ -328,7 +343,8 @@ offered through the app's own updater unless you are already running a beta.
 
   That removes the download mark from Sayso only. Versions 0.4.0 and older always need it, because they were
   published without a valid signature. Newer versions are signed, but some Macs still show this message.
-- **macOS** asks for two permissions: Microphone (to hear you) and Accessibility (to paste into other apps).
+- **macOS** asks for two permissions: Microphone (to hear you) and Accessibility (to paste into other apps). The first
+  time you use computer audio or write down a call, it also asks to record the sound of other apps.
 - **Linux** needs an X11 session. Global shortcuts and simulated paste are not available on Wayland yet.
 - **Updates.** Windows and Linux AppImage builds download new versions themselves and offer **Restart to update**.
   On macOS and with the `.deb`, the app tells you a new version is out and links to the download.
@@ -381,6 +397,7 @@ The two talk over a small JSON protocol, so the core can be reused by other fron
   - **audio tests:** real recordings through real speech models, checking accuracy, very short and very long
     recordings, other sample rates, silence, and writing as you speak. These exist because of 0.4.0, where a
     one-line tuning change made Whisper repeat itself while every other test passed;
+  - the macOS-only parts of the engine are linted, even when no Mac is free to run them;
   - a packaged-app test that builds the real app, starts it, opens every screen, has it transcribe a recording,
     kills its engine to see it come back, and floods the engine with requests;
 - **Pushes to main, manual CI runs and releases:** macOS checks in addition to Linux and Windows, and stress tests for what goes wrong: requests from many threads at once, malformed requests, the app being killed while it saves, and downloads that are cut off, corrupted or oversized. Full stress tests include hundreds of dictations in a row with
@@ -394,17 +411,16 @@ The two talk over a small JSON protocol, so the core can be reused by other fron
 ## Roadmap
 
 Shipped so far: dictation at the cursor, ten downloadable models, writing as you speak, the rewrite shortcut,
-computer-audio transcription, in-app update notices, and the performance and security work described above.
+computer-audio transcription, words in the indicator while you speak, transcripts of files and calls, in-app update
+notices, and the performance and security work described above.
 
 Next, roughly in order:
 
 - **Signed installers** for Windows and macOS, which removes the install warnings and enables self-update on macOS
-- **Computer audio on macOS**, and mixing in the microphone so both sides of a call are written
-- **Word-by-word text** with streaming models, not only at pauses
 - **Rewriting with a local language model**, with no network at all
 - **Per-app settings**, such as a different model or rewrite style in your code editor
 - **Wayland support** on Linux
-- **A transcript window** as an alternative to typing at the cursor for long recordings
+- **Telling the others apart** in the transcript of a call
 
 Considered and set aside: GPU acceleration. It works, but gave no speed-up with the 8-bit models Sayso uses; it
 would need full-precision models several times the size. It may return if there is demand.

@@ -196,17 +196,36 @@ jobs:
 
       - uses: ./.github/actions/test-packaged-app
 
+  # Macs are often not to be had (see macos.yml), so mistakes in the macOS-only code would stay
+  # unseen until a release. The compiler can read that code on Linux too. It cannot run it.
+  mac-code:
+    name: Core for macOS (lint only, on Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/prepare
+        with:
+          rust-components: clippy
+          rust-cache: mac-lint
+      - run: rustup target add aarch64-apple-darwin
+      - name: Lint
+        run: |
+          export CC_aarch64_apple_darwin="$PWD/scripts/no-cc.sh"
+          export CXX_aarch64_apple_darwin="$CC_aarch64_apple_darwin" AR_aarch64_apple_darwin="$CC_aarch64_apple_darwin"
+          cargo clippy --manifest-path core/Cargo.toml --target aarch64-apple-darwin --all-targets -- -D warnings
+
   # One required status check for branch protection, whatever the matrix looks like.
   ci-ok:
     name: CI passed
     if: always()
-    needs: [interface, core, audio, smoke]
+    needs: [interface, core, mac-code, audio, smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Check results
         env:
-          RESULTS: ${{ needs.interface.result }} ${{ needs.core.result }} ${{ needs.audio.result }}
+          RESULTS: ${{ needs.interface.result }} ${{ needs.core.result }} ${{ needs.mac-code.result }} ${{ needs.audio.result }}
           PACKAGED: ${{ needs.smoke.result }}
           SKIP_PACKAGED: ${{ inputs.skip-packaged-app && 'yes' || 'no' }}
         run: |

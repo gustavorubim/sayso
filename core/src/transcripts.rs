@@ -7,12 +7,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::settings::{read_json, write_atomically, Saved};
 
+/// Who said something, as far as that can be known: in a call, you are at the microphone.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Who {
+    You,
+    Others,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     /// When it was said, in seconds from the start.
     pub at: f64,
     pub until: f64,
     pub text: String,
+    /// Not known for a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<Who>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -47,6 +58,8 @@ pub struct Summary {
     pub words: usize,
     pub complete: bool,
     pub running: bool,
+    /// A call that is being listened to right now.
+    pub listening: bool,
     pub note: Option<String>,
     pub cost: f64,
 }
@@ -61,6 +74,7 @@ impl Transcript {
             words: self.lines.iter().map(|l| l.text.split_whitespace().count()).sum(),
             complete: self.complete,
             running,
+            listening: false,
             note: self.note.clone(),
             cost: self.cost,
         }
@@ -143,11 +157,13 @@ mod tests {
                     at: 0.5,
                     until: 2.0,
                     text: "Olá, how are you?".into(),
+                    who: None,
                 },
                 Line {
                     at: 3.0,
                     until: 4.0,
                     text: "Fine.".into(),
+                    who: None,
                 },
             ],
             complete: true,

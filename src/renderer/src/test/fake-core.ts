@@ -118,6 +118,8 @@ export interface FakeCore {
   /** What trying again answers, or the error it fails with. */
   retry: Unwritten | string | null
   transcripts: Transcript[]
+  /** Whether the transcript that is being made is a call that still goes on. */
+  listening: boolean
   /** The transcript that is being made. */
   making: number | null
   /** What choosing a file answers, or the error it fails with. */
@@ -166,6 +168,7 @@ export function fakeCore(initial: Initial = {}): FakeCore {
     microphone: { heard: 'good', missing: null },
     retry: null,
     transcripts: [],
+    listening: false,
     making: null,
     chosen: null,
     shownLog: 0,
@@ -209,6 +212,7 @@ export function fakeCore(initial: Initial = {}): FakeCore {
               ...t,
               note: note ?? null,
               running: t.id === core.making,
+              listening: t.id === core.making && core.listening,
               words: lines.flatMap((l) => l.text.split(' ')).length
             }))
           case 'get_transcript':
@@ -280,6 +284,10 @@ export function fakeCore(initial: Initial = {}): FakeCore {
         core.hasKey = key.trim().length > 0
         core.models = core.models.map((m) => (m.cloud ? { ...m, installed: core.hasKey } : m))
         return { persisted: true }
+      },
+      transcribeCall: async () => {
+        if (typeof core.chosen === 'string') throw new Error(core.chosen)
+        return core.chosen
       },
       transcribeFile: async () => {
         if (typeof core.chosen === 'string') throw new Error(core.chosen)

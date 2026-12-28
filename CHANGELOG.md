@@ -3,12 +3,20 @@
 Notable changes to Sayso. The format follows [Keep a Changelog](https://keepachangelog.com), and versions
 follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 1.0.0
 
 ### Added
 
 - Transcripts: have an audio or video file written down, with the time of each phrase. Copy the text, or save it with
   times or as subtitles
+- Write down a call, both sides of it: what you say and what the others say, each with a name and a time. Use headphones
+  for the best result
+- Computer audio on macOS 14.6 and newer
+
+### Fixed
+
+- Computer audio is written when the sound stops, not only when it starts again
+- On Linux, the list of microphones no longer depends on opening each of them
 
 ## 0.9.0
 

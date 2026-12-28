@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Transcript, TranscriptProgress, TranscriptSummary } from '../../../shared/types'
 import type { AppState } from '../App'
 import { errorText, money, saveFile, timeAgo } from '../format'
-import { clock, fileName, toSubtitles, toText, toTimedText } from '../transcript'
+import { clock, fileName, speakers, toSubtitles, toText, toTimedText } from '../transcript'
 
 /** How far it is. Without a known length, only how much was heard. */
 function Progress({ progress }: { progress: TranscriptProgress | null }): React.JSX.Element {
@@ -29,7 +29,7 @@ interface OpenProps {
 }
 
 function OpenTranscript({ s, summary, progress, onBack }: OpenProps): React.JSX.Element {
-  const { id, running } = summary
+  const { id, running, listening } = summary
   const { notify } = s
   const [transcript, setTranscript] = useState<Transcript | null>(null)
   const [copied, setCopied] = useState(false)
@@ -53,7 +53,14 @@ function OpenTranscript({ s, summary, progress, onBack }: OpenProps): React.JSX.
         const { line, index } = p
         if (p.id !== id || !line || index === undefined) return
         if (index > count.current) return void load()
-        setTranscript((t) => t && { ...t, lines: [...t.lines.slice(0, index), line, ...t.lines.slice(index + 1)] })
+        setTranscript((t) => {
+          if (!t) return t
+          // It may already be there, if the transcript was loaded a moment ago.
+          const there = t.lines[index]
+          if (there?.at === line.at && there.who === line.who) return t
+          // Not always at the end: in a call, the two sides are not written down in turn.
+          return { ...t, lines: [...t.lines.slice(0, index), line, ...t.lines.slice(index)] }
+        })
       }),
     [id, load]
   )
@@ -87,12 +94,22 @@ function OpenTranscript({ s, summary, progress, onBack }: OpenProps): React.JSX.
         {!running && summary.note && <p>{summary.note}</p>}
       </header>
 
-      <section className="block panel">
+      <section className="block panel transcript-panel">
         {running ? (
           <div className="transcript-running">
-            <Progress progress={progress} />
-            <button type="button" className="btn" onClick={() => void window.stt.call('stop_transcript')}>
-              Stop
+            {listening ? (
+              <p>
+                <strong>Listening to the call.</strong> <span className="quiet">{clock(progress?.seconds ?? 0)}</span>
+              </p>
+            ) : (
+              <Progress progress={progress} />
+            )}
+            <button
+              type="button"
+              className={listening ? 'btn btn-primary' : 'btn'}
+              onClick={() => void window.stt.call('stop_transcript')}
+            >
+              {listening ? 'End' : 'Stop'}
             </button>
           </div>
         ) : (
@@ -139,7 +156,10 @@ function OpenTranscript({ s, summary, progress, onBack }: OpenProps): React.JSX.
           {lines.map((line, i) => (
             <li key={i}>
               <time>{clock(line.at)}</time>
-              <p>{line.text}</p>
+              <p>
+                {line.who && <span className={`who who-${line.who}`}>{speakers[line.who]}</span>}
+                {line.text}
+              </p>
             </li>
           ))}
         </ol>
@@ -171,10 +191,10 @@ export function TranscriptsPage(s: AppState): React.JSX.Element {
     return () => offs.forEach((off) => off())
   }, [refresh])
 
-  const choose = async (): Promise<void> => {
+  const start = async (ask: () => Promise<number | null>): Promise<void> => {
     setChoosing(true)
     try {
-      const id = await window.stt.transcribeFile()
+      const id = await ask()
       if (id === null) return
       setProgress(null)
       await refresh()
@@ -201,25 +221,35 @@ export function TranscriptsPage(s: AppState): React.JSX.Element {
       <header className="page-head">
         <h1>Transcripts</h1>
         <p>
-          Have a recording written down: an interview, a lecture, a meeting. You can keep dictating meanwhile.
-          Transcripts stay on this computer until you delete them.
+          Have a recording written down, or a call while it happens: you, and the others. You can keep dictating
+          meanwhile. Transcripts stay on this computer until you delete them.
         </p>
       </header>
 
-      <section className="block panel">
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={choosing || busy || !model?.installed}
-          onClick={() => void choose()}
-        >
-          Choose an audio or video file…
-        </button>
+      <section className="block panel transcript-panel">
+        <div className="attention-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={choosing || busy || !model?.installed}
+            onClick={() => void start(window.stt.transcribeFile)}
+          >
+            Choose an audio or video file…
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={choosing || busy || !model?.installed}
+            onClick={() => void start(window.stt.transcribeCall)}
+          >
+            Write down a call…
+          </button>
+        </div>
         <p className="quiet">
           {!model?.installed
             ? 'Download a speech model first, under Speech models.'
             : model.cloud
-              ? `The whole recording is sent to OpenRouter and on to ${model.maker}, and billed to your account${
+              ? `Everything that is said is sent to OpenRouter and on to ${model.maker}, and billed to your account${
                   model.dollars_per_hour === null ? '' : `: about ${money(model.dollars_per_hour)} for an hour`
                 }. Pick a model on this computer to keep it private.`
               : `${model.name} does this on your computer. Nothing is sent anywhere.`}
@@ -234,13 +264,14 @@ export function TranscriptsPage(s: AppState): React.JSX.Element {
               <button type="button" className="link transcript-title" onClick={() => setOpenId(t.id)}>
                 {t.title}
               </button>
-              {t.running && <Progress progress={progressOf(t)} />}
+              {t.running && !t.listening && <Progress progress={progressOf(t)} />}
               <div className="history-meta">
                 <time>{timeAgo(t.id)}</time>
                 {!t.running && <span>{clock(t.seconds)}</span>}
                 <span>{t.words === 1 ? '1 word' : `${t.words} words`}</span>
                 <span>{s.models.find((m) => m.id === t.model)?.name ?? t.model}</span>
                 {t.cost > 0 && <span title="What the cloud charged for it">{money(t.cost)}</span>}
+                {t.listening && <span className="tag">Listening</span>}
                 {!t.running && !t.complete && <span className="tag">Not finished</span>}
               </div>
             </li>

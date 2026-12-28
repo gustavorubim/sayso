@@ -852,6 +852,15 @@ select {
 
 /* ---- transcripts ---- */
 
+.transcript-panel {
+  padding: 16px;
+}
+
+.transcript-panel > .quiet {
+  margin-top: 12px;
+  padding: 0;
+}
+
 .transcript-title {
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -889,6 +898,16 @@ select {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   line-height: inherit;
+}
+
+.who {
+  margin-right: 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.who-you {
+  color: var(--accent);
 }
 
 .transcript p {

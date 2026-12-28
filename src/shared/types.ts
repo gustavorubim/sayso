@@ -174,6 +174,8 @@ export interface TranscriptLine {
   at: number
   until: number
   text: string
+  /** In a call: you at the microphone, or the others, who come out of the speakers. */
+  who?: 'you' | 'others'
 }
 
 export interface Transcript {
@@ -197,6 +199,8 @@ export interface TranscriptSummary {
   words: number
   complete: boolean
   running: boolean
+  /** A call that is being listened to right now. */
+  listening: boolean
   note: string | null
   cost: number
 }
@@ -249,6 +253,7 @@ export interface CoreMethods {
   /** Stops the one being made. What there is of it stays. */
   stop_transcript: { params: void; result: null }
   start_file_transcript: { params: { path: string }; result: number }
+  start_call_transcript: { params: void; result: number }
   copy_text: { params: { text: string }; result: null }
   get_spending: { params: void; result: Spending }
   get_account_usage: { params: void; result: AccountUsage }
@@ -277,6 +282,8 @@ export interface SttApi {
   setRewriteKey(key: string): Promise<{ persisted: boolean }>
   /** Asks which audio file to transcribe and starts. Answers with the transcript's id, or null. */
   transcribeFile(): Promise<number | null>
+  /** Asks whether to listen to a call and starts. Answers with the transcript's id, or null. */
+  transcribeCall(): Promise<number | null>
   openExternal(url: string): void
   /** Opens the folder with the log file. */
   showLog(): void

@@ -60,6 +60,10 @@ Variations on this path:
 - **Files.** `decode.rs` reads audio and video files piece by piece, on a thread that survives a broken file.
   `app/transcribing.rs` cuts the sound at the pauses and transcribes phrase by phrase. It waits whenever a dictation
   needs the model. `transcripts.rs` keeps the result.
+- **Calls.** `app/calls.rs` records the microphone and the computer's sound side by side, each with a voice detector of
+  its own. Your phrases wait until the others' are written, so that an echo from the speakers can be recognized by its
+  words and left out. A device that goes away is opened again. Only the main process can start this, after a question
+  the person has to answer.
 - **Words while you speak.** `app/preview.rs` listens along on a copy of the sound and has the chosen model read the
   unfinished phrase again and again. Its words only reach the indicator, never the text that is written, and anything
   that has to be written goes first. A dedicated streaming model was measured and made twice as many mistakes in

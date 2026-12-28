@@ -818,6 +818,35 @@ describe('transcripts', () => {
     await waitFor(() => expect(core.callsTo('copy_text')).toEqual([{ text: 'Welcome to the show.\n\nGoodbye.' }]))
   })
 
+  it('writes down both sides of a call, each in its place', async () => {
+    const core = await start(withModel)
+    await open('Transcripts')
+    core.chosen = 1000
+    core.making = 1000
+    core.listening = true
+    core.transcripts = [{ ...interview, title: 'Call', lines: [], complete: false, seconds: 0 }]
+    fireEvent.click(await screen.findByRole('button', { name: 'Write down a call…' }))
+    expect(await screen.findByText('Listening to the call.')).toBeTruthy()
+    await waitFor(() => expect(core.callsTo('get_transcript').length).toBeGreaterThan(0))
+
+    const theirs = { at: 4, until: 6, text: 'How are you?', who: 'others' as const }
+    const yours = { at: 1, until: 3, text: 'Hello.', who: 'you' as const }
+    const heard = (line: typeof theirs | typeof yours): void =>
+      act(() => core.emit('transcript-progress', { id: 1000, seconds: 7, total: null, line, index: 0 }))
+    heard(theirs)
+    heard(yours) // said earlier, but written down later
+    heard(yours) // told twice
+    const list = screen.getByRole('list', { name: 'What was said' })
+    expect([...list.querySelectorAll('p')].map((p) => p.textContent)).toEqual(['YouHello.', 'OthersHow are you?'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'End' }))
+    await waitFor(() => expect(core.callsTo('stop_transcript')).toHaveLength(1))
+    core.listening = false // the rest is still being written
+    act(() => core.emit('transcripts-changed', null))
+    expect(await screen.findByRole('button', { name: 'Stop' })).toBeTruthy()
+    expect(screen.queryByText('Listening to the call.')).toBeNull()
+  })
+
   it('catches up when a line was missed', async () => {
     const core = await start(withModel)
     core.transcripts = [{ ...interview, lines: [] }]

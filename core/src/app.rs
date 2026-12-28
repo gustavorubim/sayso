@@ -23,6 +23,7 @@ use crate::spending::{self, Hour, Spending};
 use crate::transcripts;
 use crate::{cloud, models, paste, rewrite, rpc, textproc};
 
+mod calls;
 mod preview;
 mod queue;
 mod transcribing;
@@ -782,6 +783,7 @@ impl App {
         let listeners = Listeners {
             live: live_tx,
             preview: preview_tx,
+            in_background: false,
         };
         let source = match kind {
             Kind::Capture => Source::SystemAudio,
