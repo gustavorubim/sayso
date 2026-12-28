@@ -57,6 +57,10 @@ Variations on this path:
   window in front before each character and stops when that changes. The rest is kept (see below).
 - **Computer audio.** This shortcut records the default output device (a WASAPI loopback on Windows)
   through the same live path. Audio is streamed to the worker and dropped, so memory stays flat on long calls.
+- **Words while you speak.** `app/preview.rs` listens along on a copy of the sound and has the chosen model read the
+  unfinished phrase again and again. Its words only reach the indicator, never the text that is written, and anything
+  that has to be written goes first. A dedicated streaming model was measured and made twice as many mistakes in
+  English; the numbers are at the top of that file.
 - **Rewrite shortcuts.** Between steps 5 and 6, `rewrite.rs` sends the text to OpenRouter and the reply is delivered
   instead. If the request fails, the plain transcript is delivered and the error is shown.
 

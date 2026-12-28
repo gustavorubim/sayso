@@ -158,14 +158,32 @@ where
     )
 }
 
-/// Starts recording. Returns once the device is actually capturing.
-///
-/// With `live`, 16 kHz audio is also sent down the channel every 50 ms while recording; the
-/// channel closes when the recording ends. If it ends by itself, because it got too long or the
+/// Who else gets the sound while it is recorded: 16 kHz audio, every 50 ms. The channels close
+/// when the recording ends.
+#[derive(Default)]
+pub struct Listeners {
+    /// Gets everything, to the last sample. The recording itself then keeps nothing.
+    pub live: Option<mpsc::Sender<Vec<f32>>>,
+    /// Gets a copy, for showing words early. Nothing depends on it.
+    pub preview: Option<mpsc::Sender<Vec<f32>>>,
+}
+
+/// The sound that came in since the last call. With `forget` it is handed over, so that memory
+/// stays flat however long this runs; otherwise the recording keeps it, and this is a copy.
+fn take_fresh(recording: &mut Vec<f32>, copied: &mut usize, forget: bool) -> Vec<f32> {
+    if forget {
+        return std::mem::take(recording);
+    }
+    let fresh = recording[*copied..].to_vec();
+    *copied = recording.len();
+    fresh
+}
+
+/// Starts recording. Returns once the device is actually capturing. If it ends by itself, because it got too long or the
 /// device went away, `on_end` is called; it must not wait for the recording.
 pub fn start(
     source: Source,
-    live: Option<mpsc::Sender<Vec<f32>>>,
+    Listeners { live, preview }: Listeners,
     on_end: impl FnOnce() + Send + 'static,
 ) -> Result<Recorder, String> {
     let stop = Arc::new(AtomicBool::new(false));
@@ -221,15 +239,17 @@ pub fn start(
         let started = Instant::now();
         let window = (rate as usize / 20).max(1); // 50 ms
                                                   // Streaming resampler for live chunks: it carries filter state from one chunk to the next.
-        let streamer = if live.is_some() && rate != SAMPLE_RATE {
+        let streamer = if (live.is_some() || preview.is_some()) && rate != SAMPLE_RATE {
             sherpa_onnx::LinearResampler::create(rate as i32, SAMPLE_RATE as i32)
         } else {
             None
         };
-        let send_fresh = |last: bool| {
-            let Some(tx) = &live else { return };
-            // Hand the audio over and forget it: memory stays flat however long this runs.
-            let fresh: Vec<f32> = std::mem::take(&mut *buffer.lock().unwrap());
+        let mut copied = 0;
+        let mut send_fresh = |last: bool| {
+            if live.is_none() && preview.is_none() {
+                return;
+            }
+            let fresh = take_fresh(&mut buffer.lock().unwrap(), &mut copied, live.is_some());
             if fresh.is_empty() && !last {
                 return;
             }
@@ -237,7 +257,12 @@ pub fn start(
                 Some(r) => r.resample(&fresh, last),
                 None => linear_resample(&fresh, rate, SAMPLE_RATE),
             };
-            let _ = tx.send(chunk);
+            if let Some(tx) = &preview {
+                let _ = tx.send(chunk.clone());
+            }
+            if let Some(tx) = &live {
+                let _ = tx.send(chunk);
+            }
         };
         let limit = if live.is_some() { MAX_LIVE_SECONDS } else { MAX_SECONDS };
         let ended = loop {
@@ -354,6 +379,25 @@ pub fn linear_resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listening_along_takes_nothing_away_from_the_recording() {
+        let (mut recording, mut copied) = (Vec::new(), 0);
+        let mut heard = Vec::new();
+        for i in 0..10 {
+            recording.extend(vec![i as f32; i * 3]);
+            heard.extend(take_fresh(&mut recording, &mut copied, false));
+            assert!(take_fresh(&mut recording, &mut copied, false).is_empty());
+        }
+        assert_eq!(recording.len(), 135);
+        assert_eq!(heard, recording);
+        // Text that is written meanwhile gets everything once, and the recording keeps nothing.
+        let (mut recording, mut copied) = (vec![1.0, 2.0], 0);
+        assert_eq!(take_fresh(&mut recording, &mut copied, true), [1.0, 2.0]);
+        recording.push(3.0);
+        assert_eq!(take_fresh(&mut recording, &mut copied, true), [3.0]);
+        assert!(recording.is_empty());
+    }
 
     #[test]
     fn the_microphone_test_tells_good_from_bad() {

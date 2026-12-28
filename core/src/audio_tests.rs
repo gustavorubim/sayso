@@ -445,6 +445,78 @@ fn writing_as_you_speak_writes_everything_once() {
     let _ = std::fs::remove_file(wav);
 }
 
+/// Words in the indicator: they must come while somebody is still speaking, and say roughly what
+/// is written in the end. A model that is too slow for this has to notice and stop.
+#[test]
+#[ignore = "needs speech models; see the top of core/src/audio_tests.rs"]
+fn words_appear_while_somebody_speaks() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let two: Vec<Recording> = recordings("clips").into_iter().take(2).collect();
+    let mut samples = Vec::new();
+    for clip in &two {
+        samples.extend_from_slice(&clip.samples);
+        samples.extend(silence(1.5));
+    }
+    for model in test_models() {
+        crate::rpc::set_quiet(true);
+        let (tx, _rx) = mpsc::channel();
+        let app = App::new(data_dir(), tx);
+        {
+            let mut settings = app.settings.lock().unwrap();
+            settings.model_id = Some(model.id.to_string());
+            settings.language = "en".into();
+            settings.replacements.clear();
+        }
+        app.transcribe_samples(&samples[..SR]).expect("the model loads"); // as the app does on starting
+        let ended = AtomicBool::new(false);
+        let mut shown: Vec<(f32, String)> = Vec::new();
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            let (tx, rx) = mpsc::channel();
+            let (app, ended, shown) = (&app, &ended, &mut shown);
+            scope.spawn(move || {
+                app.preview(rx, ended, &mut |words| {
+                    shown.push((start.elapsed().as_secs_f32(), words.to_string()));
+                    true
+                })
+            });
+            // As fast as somebody speaks.
+            for (i, chunk) in samples.chunks(SR / 20).enumerate() {
+                let due = Duration::from_millis(50) * (i as u32 + 1);
+                std::thread::sleep(due.saturating_sub(start.elapsed()));
+                if tx.send(chunk.to_vec()).is_err() {
+                    break; // too slow, so it stopped listening
+                }
+            }
+            ended.store(true, Ordering::SeqCst);
+        });
+        for (at, words) in &shown {
+            eprintln!("{} {at:5.1} s: {words}", model.id);
+        }
+        let (_, last) = shown.last().expect("no words at all");
+        if last.contains("too slow") {
+            assert!(!model.id.starts_with("canary"), "a small model must keep up");
+            eprintln!("{}: too slow here, and it noticed", model.id);
+            continue;
+        }
+        assert!(
+            shown[0].0 < 4.0,
+            "{}: the first words took {:.1} s",
+            model.id,
+            shown[0].0
+        );
+        assert!(shown.len() >= 4, "{}: only {} updates", model.id, shown.len());
+        // Only the last two lines are shown, so compare with as much of the end.
+        let reference: Vec<&str> = two.iter().flat_map(|clip| clip.text.split_whitespace()).collect();
+        let count = last.split_whitespace().count();
+        let end = reference[reference.len().saturating_sub(count)..].join(" ");
+        let rate = error_rate([(end.as_str(), last.as_str())]);
+        assert!(rate <= 25.0, "{}: {rate:.1}% word errors in: {last}", model.id);
+    }
+}
+
 #[test]
 #[ignore = "needs speech models; see the top of core/src/audio_tests.rs"]
 fn voice_activity_detection_finds_speech_and_ignores_silence() {

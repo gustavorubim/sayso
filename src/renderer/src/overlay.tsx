@@ -9,13 +9,17 @@ const BARS = 13
 function Overlay(): React.JSX.Element {
   const [status, setStatus] = useState<Status>({ phase: 'idle' })
   const recording = useRef(false)
+  const [words, setWords] = useState('')
   const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0))
 
   useEffect(() => {
     const offStatus = window.stt.on('status', (s) => {
       setStatus(s)
       // Also told while recording, when an earlier dictation has been written.
-      if (s.phase === 'recording' && !recording.current) setLevels(Array(BARS).fill(0))
+      if (s.phase === 'recording' && !recording.current) {
+        setLevels(Array(BARS).fill(0))
+        setWords('')
+      }
       recording.current = s.phase === 'recording'
     })
     const offLevel = window.stt.on('level', (level) => {
@@ -23,14 +27,17 @@ function Overlay(): React.JSX.Element {
       const shaped = Math.min(1, Math.pow(level * 9, 0.7))
       setLevels((prev) => [...prev.slice(1), shaped])
     })
+    const offWords = window.stt.on('words', setWords)
     return () => {
       offStatus()
+      offWords()
       offLevel()
     }
   }, [])
 
+  const speaking = status.phase === 'recording' && words !== ''
   return (
-    <div className={`pill pill-${status.phase}`} role="status">
+    <div className={`pill pill-${status.phase}${speaking ? ' pill-speaking' : ''}`} role="status">
       {status.phase === 'recording' && (
         <>
           <span className="pill-dot" />
@@ -39,7 +46,14 @@ function Overlay(): React.JSX.Element {
               <i key={i} style={{ height: `${Math.max(12, l * 100)}%` }} />
             ))}
           </span>
-          <span className="pill-text">{status.message === 'computer audio' ? 'Hearing' : 'Listening'}</span>
+          {speaking ? (
+            // Not read aloud: they keep changing, and would talk over the person speaking.
+            <span className="pill-words" aria-hidden="true">
+              <span>{words}</span>
+            </span>
+          ) : (
+            <span className="pill-text">{status.message === 'computer audio' ? 'Hearing' : 'Listening'}</span>
+          )}
           {status.waiting && <span className="pill-waiting">{status.waiting} to write</span>}
         </>
       )}

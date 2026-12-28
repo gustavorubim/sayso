@@ -11,6 +11,8 @@ follow [Semantic Versioning](https://semver.org).
   written in the order you said it
 - A shortcut to cancel a dictation, while you speak or before it is written
 - A shortcut to write the last dictation again
+- See your words while you speak: an option in Settings shows them in the listening indicator, a second or so behind
+  you. It works with the model you already have
 - Rewrite styles: have your words written as an email, a chat message or notes
 - A microphone test in Settings that says whether you are too quiet, too loud or just right
 - Fix a wrong word straight from History, and save the dictionary to a file or add words from one

@@ -422,7 +422,7 @@ pub fn run() -> i32 {
         let mut close = Vec::new();
         for _ in 0..runs {
             let t = Instant::now();
-            match audio::start(audio::Source::Microphone(None), None, || {}) {
+            match audio::start(audio::Source::Microphone(None), audio::Listeners::default(), || {}) {
                 Ok(recorder) => {
                     open.push(ms(t.elapsed()));
                     std::thread::sleep(Duration::from_millis(400));
@@ -450,7 +450,11 @@ pub fn run() -> i32 {
         // Nothing is transcribed or pasted.
         let (tx, rx) = std::sync::mpsc::channel();
         let t = Instant::now();
-        match audio::start(audio::Source::SystemAudio, Some(tx), || {}) {
+        let listeners = audio::Listeners {
+            live: Some(tx),
+            preview: None,
+        };
+        match audio::start(audio::Source::SystemAudio, listeners, || {}) {
             Ok(recorder) => {
                 let opened = ms(t.elapsed());
                 std::thread::sleep(Duration::from_millis(2500));

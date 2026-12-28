@@ -31,6 +31,8 @@ pub struct Settings {
     pub output: String,
     pub restore_clipboard: bool,
     pub show_overlay: bool,
+    /// Show words in the indicator while they are spoken.
+    pub show_words: bool,
     pub launch_at_login: bool,
     pub remove_fillers: bool,
     pub voice_commands: bool,
@@ -83,6 +85,7 @@ impl Default for Settings {
             output: "paste".into(),
             restore_clipboard: true,
             show_overlay: true,
+            show_words: false,
             launch_at_login: false,
             remove_fillers: false,
             voice_commands: true,

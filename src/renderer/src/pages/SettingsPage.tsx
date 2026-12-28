@@ -245,6 +245,14 @@ export function SettingsPage(s: AppState): React.JSX.Element {
             checked={settings.show_overlay}
             onChange={(v) => void update({ show_overlay: v })}
           />
+          {settings.show_overlay && (
+            <Toggle
+              label="Show words while you speak"
+              hint="In the indicator. They can still change; what is written is worked out at the end, as always. Needs a speech model on this computer that is quick enough, and uses more of the processor."
+              checked={settings.show_words}
+              onChange={(v) => void update({ show_words: v })}
+            />
+          )}
           {!isLinux && (
             <Toggle
               label="Open at login"
