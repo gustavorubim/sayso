@@ -411,16 +411,16 @@ The two talk over a small JSON protocol, so the core can be reused by other fron
 ## Roadmap
 
 Shipped so far: dictation at the cursor, ten downloadable models, writing as you speak, the rewrite shortcut,
-computer-audio transcription, in-app update notices, and the performance and security work described above.
+computer-audio transcription, words in the indicator while you speak, transcripts of files and calls, in-app update
+notices, and the performance and security work described above.
 
 Next, roughly in order:
 
 - **Signed installers** for Windows and macOS, which removes the install warnings and enables self-update on macOS
-- **Word-by-word text** with streaming models, not only at pauses
 - **Rewriting with a local language model**, with no network at all
 - **Per-app settings**, such as a different model or rewrite style in your code editor
 - **Wayland support** on Linux
-- **A transcript window** as an alternative to typing at the cursor for long recordings
+- **Telling the others apart** in the transcript of a call
 
 Considered and set aside: GPU acceleration. It works, but gave no speed-up with the 8-bit models Sayso uses; it
 would need full-precision models several times the size. It may return if there is demand.
