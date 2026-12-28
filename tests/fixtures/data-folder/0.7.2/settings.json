@@ -1,0 +1,37 @@
+{
+  "shortcut": "F13",
+  "mode": "toggle",
+  "typing_shortcut": "MouseBack",
+  "typing_mode": "toggle",
+  "model_id": "whisper-small",
+  "language": "pt",
+  "input_device": "USB Microphone",
+  "output": "copy",
+  "restore_clipboard": false,
+  "show_overlay": false,
+  "launch_at_login": true,
+  "remove_fillers": true,
+  "voice_commands": false,
+  "trailing_space": false,
+  "save_history": false,
+  "replacements": [
+    {
+      "from": "say so",
+      "to": "Sayso"
+    },
+    {
+      "from": "my address",
+      "to": "1 Example Street\nSpringfield"
+    }
+  ],
+  "timing": "live",
+  "rewrite_enabled": true,
+  "rewrite_shortcut": "F14",
+  "rewrite_mode": "toggle",
+  "typing_rewrite_shortcut": "F15",
+  "typing_rewrite_mode": "toggle",
+  "rewrite_model": "example/model",
+  "rewrite_prompt": "Write it like a pirate.",
+  "capture_enabled": true,
+  "capture_shortcut": "Ctrl+Alt+KeyC"
+}

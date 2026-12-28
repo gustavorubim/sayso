@@ -3,6 +3,13 @@
 Notable changes to Sayso. The format follows [Keep a Changelog](https://keepachangelog.com), and versions
 follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Fixed
+
+- One unreadable entry in the record of cloud costs no longer empties the whole record
+- Update checks while offline leave one line in the log file instead of a page
+
 ## 0.7.2
 
 ### Added

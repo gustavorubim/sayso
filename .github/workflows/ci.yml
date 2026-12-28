@@ -3,9 +3,13 @@ name: CI
 # Runs on every pull request and every push to main. The release workflow also calls it, so
 # nothing is released that has not passed these checks.
 #
-# Pull requests skip macOS and the stress tests to stay quick and cheap (macOS costs ten
-# times as much on a private repository). Pushes to main, releases, and manual runs do
-# everything.
+# Pull requests run every test, the slowest ones with a small speech model only, so that they
+# take no longer than building the app. Pushes to main, releases, the weekly run and manual
+# runs repeat those with the large model too. The weekly run is there for what changes without
+# a commit: new build machines, new toolchains, and tests that fail only now and then.
+#
+# macOS has its own workflow (macos.yml), because GitHub is often out of Macs and that must not
+# hide whether the code is fine. A release does wait for macOS.
 
 on:
   pull_request:
@@ -21,6 +25,12 @@ on:
           it smoke-tests the very installers it is about to publish.
         type: boolean
         default: false
+      macos:
+        description: Also test the core on macOS. The release workflow sets this.
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 5 * * 6' # Saturdays, 05:00 UTC
   workflow_dispatch:
 
 concurrency:
@@ -37,6 +47,7 @@ jobs:
   interface:
     name: Interface (format, lint, types, tests)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/prepare
@@ -66,10 +77,11 @@ jobs:
   core:
     name: Core (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-22.04","windows-latest"]' || '["ubuntu-22.04","windows-latest","macos-latest"]') }}
+        os: ${{ fromJSON(inputs.macos && '["ubuntu-22.04","windows-latest","macos-latest"]' || '["ubuntu-22.04","windows-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/prepare
@@ -103,15 +115,18 @@ jobs:
   audio:
     name: ${{ matrix.tests }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
-      # The stress tests are slow, so they do not run on pull requests, and they are split
-      # over two machines that take about equally long.
+      # The stress tests are slow, so they are split over machines that work side by side.
       matrix:
-        tests: ${{ fromJSON(github.event_name == 'pull_request' && '["Audio tests"]' || '["Audio tests","Stress tests 1","Stress tests 2"]') }}
+        tests: [Audio tests, Stress tests 1, Stress tests 2, Stress tests 3, Stress tests 4]
     env:
       SAYSO_TEST_DATA: ${{ github.workspace }}/.speech-models
       SAYSO_TEST_MODELS: canary-180m-flash,whisper-large-v3-turbo
+      # What the stress tests use. Loading, splitting and queueing work the same for every
+      # model; on a pull request the small one, six times faster, is enough to test them.
+      STRESS_MODELS: ${{ github.event_name == 'pull_request' && 'canary-180m-flash' || 'canary-180m-flash,whisper-large-v3-turbo' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/prepare
@@ -134,20 +149,26 @@ jobs:
         run: cargo test --manifest-path core/Cargo.toml audio_tests -- --ignored --test-threads=1 --nocapture
 
       # Hundreds of dictations in a row, model switching, ten-minute recordings, hostile
-      # input. See core/src/stress_tests.rs. The first machine runs the tests named here and
-      # the second runs all others, so a new or renamed test always runs somewhere.
+      # input. See core/src/stress_tests.rs. The first machines run the tests named here and
+      # the last one runs all others, so a new or renamed test always runs somewhere.
       - name: Stress tests
         if: startsWith(matrix.tests, 'Stress tests')
         shell: bash
         run: |
           first=(stress_tests::hundreds_of_dictations stress_tests::a_ten_minute_recording)
-          if [ "${{ matrix.tests }}" = "Stress tests 1" ]; then
-            which=("${first[@]}")
-          else
-            which=(stress_tests)
-            for name in "${first[@]}"; do which+=(--skip "$name"); done
-          fi
-          cargo test --manifest-path core/Cargo.toml -- "${which[@]}" --ignored --test-threads=1 --nocapture
+          second=(stress_tests::several_requests_at_once)
+          third=(stress_tests::writing_as_you_speak)
+          run() { cargo test --manifest-path core/Cargo.toml -- "$@" --ignored --test-threads=1 --nocapture; }
+          case "${{ matrix.tests }}" in
+            *1) SAYSO_TEST_MODELS="$STRESS_MODELS" run "${first[@]}" ;;
+            *2) SAYSO_TEST_MODELS="$STRESS_MODELS" run "${second[@]}" ;;
+            *3) SAYSO_TEST_MODELS="$STRESS_MODELS" run "${third[@]}" ;;
+            *4)
+              which=(stress_tests)
+              for name in "${first[@]}" "${second[@]}" "${third[@]}"; do which+=(--skip "$name"); done
+              # Both models: one of these switches between them.
+              run "${which[@]}" ;;
+          esac
 
   # Builds the app the way a release does, starts it, and has it check itself: the engine
   # runs, every screen opens, the icons are there, a recording is transcribed. Then the engine
@@ -158,10 +179,11 @@ jobs:
     # The input does not exist on a pull request or a push, where this must run.
     if: ${{ !inputs.skip-packaged-app }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-22.04","windows-latest"]' || '["ubuntu-22.04","windows-latest","macos-latest"]') }}
+        os: [ubuntu-22.04, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/prepare
@@ -180,6 +202,7 @@ jobs:
     if: always()
     needs: [interface, core, audio, smoke]
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - name: Check results
         env:

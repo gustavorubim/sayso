@@ -37,8 +37,11 @@ pub struct Spending {
 pub fn load(path: &Path) -> Vec<Hour> {
     match read_json(path) {
         Saved::Missing => Vec::new(),
-        Saved::Value(saved) => serde_json::from_value(saved).unwrap_or_default(),
-        Saved::Damaged => {
+        Saved::Value(serde_json::Value::Array(hours)) => hours
+            .into_iter()
+            .filter_map(|hour| serde_json::from_value(hour).ok())
+            .collect(),
+        _ => {
             set_aside(path);
             Vec::new()
         }
@@ -95,6 +98,18 @@ mod tests {
             seconds,
             requests: 1,
         }
+    }
+
+    #[test]
+    fn one_unreadable_hour_does_not_cost_the_others() {
+        let path = crate::test_support::temp_dir("spending").join("spending.json");
+        let good = r#"{"hour":1,"transcribe":0.5,"rewrite":0.0,"seconds":9.0,"requests":1}"#;
+        std::fs::write(&path, format!(r#"[{good},{{"hour":"two"}},{good}]"#)).unwrap();
+        assert_eq!(load(&path).len(), 2);
+        // Something that is no list at all is kept under another name, not overwritten.
+        std::fs::write(&path, "{}").unwrap();
+        assert!(load(&path).is_empty());
+        assert!(crate::settings::damaged_path(&path).is_file());
     }
 
     #[test]

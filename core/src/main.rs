@@ -31,6 +31,8 @@ mod stress_tests;
 #[cfg(test)]
 mod test_support;
 mod textproc;
+#[cfg(test)]
+mod upgrade_tests;
 
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};

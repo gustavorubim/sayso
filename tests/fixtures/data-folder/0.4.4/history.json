@@ -1,0 +1,18 @@
+[
+  {
+    "id": 1764000000000,
+    "text": "Olá, tudo bem?",
+    "model": "whisper-small",
+    "duration_ms": 1500,
+    "words": 3,
+    "rewritten": false
+  },
+  {
+    "id": 1763900000000,
+    "text": "Hello there.",
+    "model": "canary-180m-flash",
+    "duration_ms": 900,
+    "words": 2,
+    "rewritten": true
+  }
+]

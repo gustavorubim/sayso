@@ -32,8 +32,8 @@ export async function checkForUpdates(): Promise<UpdateState> {
   try {
     await autoUpdater.checkForUpdates()
     return state
-  } catch (err) {
-    console.error('update check failed:', err)
+  } catch {
+    // The 'error' listener below has written it to the log.
     return { state: 'error', message: 'Could not check for updates. Check your internet connection.' }
   }
 }
@@ -55,8 +55,11 @@ export function startUpdates(listener: (state: UpdateState) => void): void {
   })
   autoUpdater.on('update-not-available', () => set({ state: 'none' }))
   autoUpdater.on('update-downloaded', (info) => set({ state: 'ready', version: info.version }))
+  // It would otherwise write every error to the console too, and so to the log file.
+  autoUpdater.logger = null
   autoUpdater.on('error', (err) => {
-    console.error('updater error:', err)
+    // Being offline is ordinary, so it gets one line, without the place in the code.
+    console.error('update check failed:', err.message.split('\n')[0])
     // A failed background check stays quiet; a failed download is worth showing.
     if (state.state === 'downloading') {
       set({ state: 'error', version: state.version, message: 'The update could not be downloaded.' })

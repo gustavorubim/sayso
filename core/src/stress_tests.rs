@@ -693,8 +693,9 @@ fn switching_models_back_and_forth_works_every_time_and_frees_the_old_one() {
     let models = test_models();
     let clip = &recordings("clips")[1];
     let app = app_with_model(models[0].id);
-    let mut after_first_cycle = 0.0;
-    for round in 0..6 {
+    let rounds = 6;
+    let mut used = Vec::new();
+    for round in 0..rounds {
         for model in &models {
             let mut s = app.settings.lock().unwrap().clone();
             s.model_id = Some(model.id.to_string());
@@ -709,24 +710,23 @@ fn switching_models_back_and_forth_works_every_time_and_frees_the_old_one() {
                 model.id
             );
         }
-        if round == 0 {
-            after_first_cycle = memory();
-        }
+        used.push(memory());
     }
-    let end = memory();
     eprintln!(
-        "{} switches; memory after the first cycle {after_first_cycle:.0} MB, at the end {end:.0} MB",
-        6 * models.len()
+        "{} switches; memory after each round: {used:.0?} MB",
+        rounds * models.len()
     );
-    if after_first_cycle > 0.0 {
-        // The same model is loaded at both points, so memory should be about the same. If
-        // each switch leaked a model, this would be gigabytes higher.
-        assert!(
-            end - after_first_cycle < 400.0,
-            "memory grew by {:.0} MB across model switches",
-            end - after_first_cycle
-        );
-    }
+    // The same model is loaded at each of these points. How much memory the system leaves with
+    // the process varies by hundreds of megabytes from one point to the next, so two single
+    // points say little. The highest of each half is steady, unless every round adds
+    // something: a model leaked per switch would make the second half gigabytes higher.
+    let highest = |part: &[f64]| part.iter().copied().fold(0.0, f64::max);
+    let (first, second) = used.split_at(rounds / 2);
+    let grown = highest(second) - highest(first);
+    assert!(
+        grown < 400.0,
+        "memory grew by {grown:.0} MB across model switches: {used:.0?}"
+    );
 }
 
 #[test]

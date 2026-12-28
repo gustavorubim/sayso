@@ -35,11 +35,13 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       skip-packaged-app: true
+      macos: true
 
   # First of all, so that a wrong tag does not waste a build.
   tag:
     name: Check the tag
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -57,23 +59,24 @@ jobs:
     name: Build and test (${{ matrix.name }})
     needs: tag
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Windows x64
             os: windows-latest
-            engine: sherpa-onnx-v2.0.3-win-x64-static-MT-Release-lib.tar.bz2
-            engine_sha256: 2dfaeacf899e8d21584caab54a55933b481b5dccbb3615e92daecc6f0618e781
+            engine: sherpa-onnx-v2.0.4-win-x64-static-MT-Release-lib.tar.bz2
+            engine_sha256: e20324f24f74efd6977b7b17bd21f0304e019c49f57f03fc81b40302c29a2be3
           # Apple silicon only. Intel Macs are not supported.
           - name: macOS Apple silicon
             os: macos-latest
-            engine: sherpa-onnx-v2.0.3-osx-arm64-static-lib.tar.bz2
-            engine_sha256: c86468ad8f79b679550f0865cc1a67747f58b8cc8780623ed7d8367fd4b541a3
+            engine: sherpa-onnx-v2.0.4-osx-arm64-static-lib.tar.bz2
+            engine_sha256: 9ad41dac6b0dec78a6750a494eb596c9eadce91e0f232bfe1b361b1ced7cd25e
           - name: Linux x64
             os: ubuntu-22.04
-            engine: sherpa-onnx-v2.0.3-linux-x64-static-lib.tar.bz2
-            engine_sha256: f927e695d29b8c7ea3fda97eed215204b210fd57f9faf990a93377bac098ad57
+            engine: sherpa-onnx-v2.0.4-linux-x64-static-lib.tar.bz2
+            engine_sha256: 26b2dcc7d07885bf3d0662c656bd6f8bdd24f83dad024fead68b1571aba052ed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -90,9 +93,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/engine"
-          curl --fail --location --silent --show-error \
+          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
             --output "$RUNNER_TEMP/engine/${{ matrix.engine }}" \
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/${{ matrix.engine }}"
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/${{ matrix.engine }}"
           actual=$(openssl dgst -sha256 "$RUNNER_TEMP/engine/${{ matrix.engine }}" | awk '{print $NF}')
           if [ "$actual" != "${{ matrix.engine_sha256 }}" ]; then
             echo "Checksum mismatch for ${{ matrix.engine }}: got $actual"
@@ -153,6 +156,7 @@ jobs:
     name: Create draft release
     needs: [checks, build]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
       actions: read # to fetch the installers

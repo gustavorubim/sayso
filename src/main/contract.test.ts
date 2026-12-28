@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '../renderer/src/test/fake-core'
 
@@ -27,6 +27,33 @@ describe('settings contract', () => {
 
   it('the contract is sorted and has no duplicates', () => {
     expect([...new Set(contract)].sort()).toEqual(contract)
+  })
+})
+
+/** The names in the first column of a block of Rust or TypeScript. */
+const names = (text: string, pattern: RegExp): string[] =>
+  [...new Set([...text.matchAll(pattern)].map((m) => m[1]))].sort()
+
+describe('engine and interface speak the same language', () => {
+  const engine = readdirSync('core/src')
+    .filter((file) => file.endsWith('.rs') && !file.includes('test'))
+    .map((file) => readFileSync(`core/src/${file}`, 'utf8'))
+    .join('\n')
+  const types = readFileSync('src/shared/types.ts', 'utf8')
+  const typed = (name: string): string[] =>
+    names(types.match(new RegExp(`export interface ${name} \\{([\\s\\S]*?)\\n\\}`))![1], /^ {2}'?([\w-]+)'?\??:/gm)
+
+  it('every event the engine sends is typed, and every typed event is sent', () => {
+    const sent = names(engine, /emit\(\s*"([a-z-]+)"/g)
+    expect(sent.length).toBeGreaterThan(5)
+    // These two come from the Electron side.
+    expect(typed('CoreEvents').filter((name) => !['core-exit', 'update'].includes(name))).toEqual(sent)
+  })
+
+  it('every typed method exists in the engine', () => {
+    const answered = names(engine.match(/fn dispatch\([\s\S]*?\n\}/)![0], /^ {8}"(\w+)" =>/gm)
+    expect(answered.length).toBeGreaterThan(15)
+    for (const method of typed('CoreMethods')) expect(answered, method).toContain(method)
   })
 })
 

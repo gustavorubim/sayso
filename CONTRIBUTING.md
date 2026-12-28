@@ -38,7 +38,7 @@ environment variable pointing at `cl.exe`. Remove it, or unset it for the sessio
 
 ## Tests
 
-There are five kinds, and a change usually needs the first two.
+There are six kinds, and a change usually needs the first two.
 
 **Core unit tests** (`npm run core:test`) cover everything in the engine that needs no microphone or model: text
 clean-up, the request protocol, settings, the model catalog, download checksums, rewrite safety. They take a
@@ -69,6 +69,10 @@ a subset.
 itself. With `SAYSO_SMOKE_DATA=.speech-models` it also transcribes a recording through the packaged engine. Its
 last check kills the engine and expects the app to bring it back.
 
+**Upgrade tests** (`core/src/upgrade_tests.rs`, part of `npm run core:test`) start the engine with the files older
+versions left behind (`tests/fixtures/data-folder`) and check that every setting, dictionary entry and dictation is
+still there. If you add, rename or remove a setting, they tell you what to update.
+
 **Stress tests** ask what happens when things are done many times, at once, or go wrong. They come in three
 parts:
 
@@ -76,8 +80,9 @@ parts:
   many threads at once, hundreds of malformed requests, a settings file read while it is being rewritten, and
   downloads that are cut off, corrupted, oversized or cancelled, against a small web server inside the test.
 - The ones that need models dictate hundreds of times in a row and watch memory, switch models back and
-  forth, transcribe a ten-minute recording, and feed the engine audio no microphone should produce. They take
-  a few minutes, so CI runs them on every push to `main` and before every release, not on pull requests:
+  forth, transcribe a ten-minute recording, and feed the engine audio no microphone should produce. They are
+  slow, so pull requests run them with the small model only; pushes to `main`, releases and a weekly run add the
+  large one:
 
   ```bash
   SAYSO_TEST_DATA="$PWD/.speech-models" cargo test --manifest-path core/Cargo.toml stress_tests -- --ignored --test-threads=1 --nocapture
@@ -133,7 +138,9 @@ Two rules that come from experience:
 - **CI must pass.** The "CI passed" check covers, for the Rust core, formatting, lints and tests; for the
   interface, formatting, lint, type-check and tests; the audio regression tests against real speech models;
   and a packaged-app test that builds the real app, starts it, has it transcribe a recording, and stresses its
-  engine. Pull requests run on Linux and Windows; `main` and releases add macOS and the slow stress tests.
+  engine. Pull requests run on Linux and Windows. macOS has its own check after merging, because GitHub is often
+  out of Macs; it starts again by itself when there was none. Releases wait for all three systems.
+- **A bug fix comes with a test** that fails without it.
 - **One approving review** from a code owner is required. Authors don't approve their own work.
 - **Squash merge only.** The pull request title becomes the single commit on `main`.
 - **The title must be a [Conventional Commit](https://www.conventionalcommits.org)**; a check enforces this.
