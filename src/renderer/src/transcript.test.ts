@@ -21,6 +21,18 @@ describe('transcripts as text', () => {
     expect(toTimedText(lines)).toBe('[0:00] Hello there.\n[0:02] How are you?\n[1:01:01] Much later.\n')
   })
 
+  it('says who spoke in a call', () => {
+    const call = [
+      { at: 0, until: 2, text: 'Hello?', who: 'others' as const },
+      { at: 2, until: 3, text: 'Hi.', who: 'you' as const },
+      { at: 3, until: 4, text: 'It is me.', who: 'you' as const },
+      { at: 9, until: 10, text: 'Still there?', who: 'you' as const }
+    ]
+    expect(toText(call)).toBe('Others: Hello?\n\nYou: Hi. It is me.\n\nStill there?')
+    expect(toTimedText(call.slice(0, 2))).toBe('[0:00] Others: Hello?\n[0:02] You: Hi.\n')
+    expect(toSubtitles(call.slice(1, 2))).toContain('\nYou: Hi.\n')
+  })
+
   it('makes subtitles that players understand', () => {
     expect(toSubtitles(lines)).toBe(
       '1\n00:00:00,500 --> 00:00:02,000\nHello there.\n\n' +

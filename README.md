@@ -42,6 +42,7 @@ Local recognition needs no account or subscription. Sayso can also use your own 
 - Search dictation history (stored locally and optional) and recover text if delivery fails.
 - Transcribe computer audio on supported platforms.
 - Turn audio and video files into transcripts with times, or into subtitles.
+- Write down both sides of a call while it happens.
 - Optional cloud speech and rewrite with per-session usage/cost reporting.
 
 <p align="center"><img src="docs/images/indicator.png" width="380" alt="Listening indicator with bars following your voice"></p>

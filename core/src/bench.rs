@@ -452,7 +452,7 @@ pub fn run() -> i32 {
         let t = Instant::now();
         let listeners = audio::Listeners {
             live: Some(tx),
-            preview: None,
+            ..audio::Listeners::default()
         };
         match audio::start(audio::Source::SystemAudio, listeners, || {}) {
             Ok(recorder) => {

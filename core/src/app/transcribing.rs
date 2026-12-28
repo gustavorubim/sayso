@@ -2,9 +2,11 @@
 
 use std::time::Instant;
 
+use sherpa_onnx::VoiceActivityDetector;
+
 use super::*;
 use crate::decode::{self, Piece};
-use crate::transcripts::{Line, Summary, Transcript};
+use crate::transcripts::{Line, Summary, Transcript, Who};
 
 /// How often what there is so far is saved, in case the computer is switched off.
 const SAVE_EVERY: Duration = Duration::from_secs(10);
@@ -15,16 +17,34 @@ const LET_OTHERS_IN: Duration = Duration::from_millis(20);
 /// The longest phrase that is heard in one go.
 const LONGEST_PHRASE: f32 = 15.0;
 
+const ONE_AT_A_TIME: &str = "Another transcript is still being made. Wait for it, or stop it first.";
+
 /// The transcript that is being made.
 pub(super) struct Making {
     transcript: Transcript,
     cancelled: Arc<AtomicBool>,
+    /// For a call: true until it is over.
+    listening: Option<Arc<AtomicBool>>,
+}
+
+impl Making {
+    fn is_listening(&self) -> bool {
+        self.listening.as_ref().is_some_and(|l| l.load(Ordering::SeqCst))
+    }
+
+    fn summary(&self) -> Summary {
+        Summary {
+            listening: self.is_listening(),
+            ..self.transcript.summary(true)
+        }
+    }
 }
 
 /// Something that was said, and where in the recording.
 pub(super) struct Phrase<'a> {
     pub at: f64,
     pub samples: &'a [f32],
+    pub who: Option<Who>,
 }
 
 #[derive(Serialize, Clone)]
@@ -59,6 +79,11 @@ impl Scribe<'_> {
         if let Some(making) = making.as_mut().filter(|m| m.transcript.id == self.id) {
             change(&mut making.transcript);
         }
+    }
+
+    /// Something worth knowing that does not end the transcript. The first one counts.
+    pub fn warn(&mut self, warning: String) {
+        self.warning.get_or_insert(warning);
     }
 
     pub fn save(&mut self) {
@@ -107,8 +132,8 @@ impl Scribe<'_> {
                 return false;
             }
         };
-        if self.warning.is_none() {
-            self.warning = transcript.warning;
+        if let Some(warning) = transcript.warning {
+            self.warn(warning);
         }
         let cost = transcript.cost;
         let text = textproc::process(&transcript.text, &self.settings).trim().to_string();
@@ -116,16 +141,20 @@ impl Scribe<'_> {
             at: phrase.at,
             until: phrase.at + phrase.samples.len() as f64 / SAMPLE_RATE as f64,
             text,
+            who: phrase.who,
         };
-        let mut index = 0;
+        let mut index = None;
         self.change(|t| {
             t.cost += cost;
-            if !line.text.is_empty() {
-                index = t.lines.len();
-                t.lines.push(line.clone());
+            let is_echo = line.who == Some(Who::You) && calls::is_echo(&line, &t.lines);
+            if !line.text.is_empty() && !is_echo {
+                // In a call, the two sides are not always written down in turn.
+                let place = t.lines.partition_point(|l| l.at <= line.at);
+                index = Some(place);
+                t.lines.insert(place, line.clone());
             }
         });
-        if !line.text.is_empty() {
+        if index.is_some() {
             rpc::emit(
                 "transcript-progress",
                 Progress {
@@ -133,7 +162,7 @@ impl Scribe<'_> {
                     seconds: line.until,
                     total: self.total,
                     line: Some(&line),
-                    index: Some(index),
+                    index,
                 },
             );
         }
@@ -165,15 +194,14 @@ impl App {
     /// of the transcript.
     pub fn start_file_transcript(self: &Arc<Self>, path: &str) -> Result<u64, String> {
         self.can_transcribe()?;
-        let vad = engine::create_vad(&models::vad_path(&self.models_dir()), 0.45, LONGEST_PHRASE)
-            .ok_or("The voice-activity model is missing. Download any speech model again to fetch it.")?;
+        let vad = self.phrase_detector()?;
         let opened = decode::open(path)?;
         let title = std::path::Path::new(path)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let (total, sound) = (opened.seconds, opened.sound);
-        self.make_transcript(title, total, move |scribe| {
+        self.make_transcript(title, total, None, move |scribe| {
             let mut pending: Vec<f32> = Vec::new();
             let mut heard = 0usize;
             let mut going = true;
@@ -185,6 +213,7 @@ impl App {
                         && scribe.write(&Phrase {
                             at,
                             samples: segment.samples(),
+                            who: None,
                         });
                 }
                 going
@@ -225,6 +254,7 @@ impl App {
         self: &Arc<Self>,
         title: String,
         total: Option<f64>,
+        listening: Option<Arc<AtomicBool>>,
         listen: impl FnOnce(&mut Scribe) -> Option<String> + Send + 'static,
     ) -> Result<u64, String> {
         let mut settings = self.settings.lock().unwrap().clone();
@@ -242,12 +272,13 @@ impl App {
         {
             let mut making = self.making.lock().unwrap();
             if making.is_some() {
-                return Err("Another transcript is still being made. Wait for it, or stop it first.".into());
+                return Err(ONE_AT_A_TIME.into());
             }
             self.transcripts.save(&transcript)?;
             *making = Some(Making {
                 transcript,
                 cancelled: cancelled.clone(),
+                listening,
             });
         }
         rpc::emit("transcripts-changed", ());
@@ -270,6 +301,18 @@ impl App {
         Ok(id)
     }
 
+    pub(super) fn can_make_transcript(&self) -> Result<(), String> {
+        match *self.making.lock().unwrap() {
+            Some(_) => Err(ONE_AT_A_TIME.into()),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn phrase_detector(&self) -> Result<VoiceActivityDetector, String> {
+        engine::create_vad(&models::vad_path(&self.models_dir()), 0.45, LONGEST_PHRASE)
+            .ok_or_else(|| "The voice-activity model is missing. Download any speech model again to fetch it.".into())
+    }
+
     /// Whether the chosen speech model can be used, and if not, what to do about it.
     pub(super) fn can_transcribe(&self) -> Result<(), String> {
         let model_id = self.settings.lock().unwrap().model_id.clone();
@@ -289,15 +332,19 @@ impl App {
         Ok(())
     }
 
-    /// Stops the transcript that is being made. What there is of it stays.
+    /// Stops the transcript that is being made. What there is of it stays. A call is over then,
+    /// and what was said until now is still written down, unless this is called once more.
     pub fn stop_transcript(&self) {
         if let Some(making) = self.making.lock().unwrap().as_ref() {
-            making.cancelled.store(true, Ordering::SeqCst);
+            match &making.listening {
+                Some(listening) if listening.swap(false, Ordering::SeqCst) => {}
+                _ => making.cancelled.store(true, Ordering::SeqCst),
+            }
         }
     }
 
     pub fn list_transcripts(&self) -> Vec<Summary> {
-        let current = self.making.lock().unwrap().as_ref().map(|m| m.transcript.summary(true));
+        let current = self.making.lock().unwrap().as_ref().map(Making::summary);
         let id = current.as_ref().map(|c| c.id);
         let saved = self.transcripts.all();
         let saved = saved.iter().filter(|t| Some(t.id) != id).map(|t| t.summary(false));

@@ -18,7 +18,7 @@ import {
 } from 'electron'
 import trayIconPath from '../../resources/tray.png?asset'
 import appIconPath from '../../resources/icon.png?asset'
-import type { AppInfo, Problems, Settings, Status } from '../shared/types'
+import type { AppInfo, Problems, Settings, Status, TranscriptSummary } from '../shared/types'
 import { Core } from './core'
 import { logFile, startLog } from './log'
 import { loadKey, saveKey } from './secrets'
@@ -37,6 +37,8 @@ let settings: Settings | null = null
 let overlayTimer: NodeJS.Timeout | null = null
 let phase: Status['phase'] = 'idle'
 let problems: Problems = {}
+/** Whether a call is being listened to right now. */
+let inCall = false
 /** Whether the main window has had its chance to open. Until then nothing counts as unseen. */
 let opened = false
 
@@ -204,13 +206,7 @@ function onStatus(status: Status): void {
     default:
       overlay?.hide()
   }
-  tray?.setToolTip(
-    status.phase === 'recording'
-      ? 'Sayso — listening'
-      : status.phase === 'transcribing' || status.phase === 'rewriting'
-        ? 'Sayso — writing'
-        : 'Sayso'
-  )
+  updateTooltip()
 }
 
 function applySettings(next: Settings): void {
@@ -261,30 +257,80 @@ function openExternal(url: string): void {
   }
 }
 
+function trayMenu(): Menu {
+  return Menu.buildFromTemplate([
+    { label: 'Open Sayso', click: showMainWindow },
+    { label: 'Start or stop dictation', click: () => void core.call('toggle_recording').catch(() => {}) },
+    {
+      label: 'Start or stop transcribing computer audio',
+      click: () => void core.call('toggle_capture').catch(() => {})
+    },
+    inCall
+      ? { label: 'End the call transcript', click: () => void core.call('stop_transcript').catch(() => {}) }
+      : { label: 'Write down a call…', click: () => void transcribeCall().catch(showProblem) },
+    { type: 'separator' },
+    {
+      label: 'Quit',
+      click: () => {
+        quitting = true
+        app.quit()
+      }
+    }
+  ])
+}
+
+function showProblem(err: unknown): void {
+  void dialog.showMessageBox({ type: 'error', message: err instanceof Error ? err.message : String(err) })
+}
+
+/** The one way to start listening to a call: a person says yes to a question of the system's. */
+async function transcribeCall(): Promise<number | null> {
+  const question = {
+    type: 'question' as const,
+    message: 'Write down a call?',
+    detail:
+      'Sayso listens to your microphone and to everything your computer plays, until you end it. ' +
+      'Only the words are kept, not the sound.\n\nTell the others first. In many places the law says so.',
+    buttons: ['Start listening', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true
+  }
+  const { response } = await (mainWindow?.isVisible()
+    ? dialog.showMessageBox(mainWindow, question)
+    : dialog.showMessageBox(question))
+  return response === 0 ? core.call('start_call_transcript') : null
+}
+
+/** While a call is listened to, the tray says so and can end it. */
+async function noticeCall(): Promise<void> {
+  const transcripts = await core.call<TranscriptSummary[]>('list_transcripts').catch(() => [])
+  const listening = transcripts.some((t) => t.listening)
+  if (listening === inCall) return
+  inCall = listening
+  tray?.setContextMenu(trayMenu())
+  updateTooltip()
+}
+
+function updateTooltip(): void {
+  tray?.setToolTip(
+    phase === 'recording'
+      ? 'Sayso — listening'
+      : phase === 'transcribing' || phase === 'rewriting'
+        ? 'Sayso — writing'
+        : inCall
+          ? 'Sayso — writing down a call'
+          : 'Sayso'
+  )
+}
+
 function createTray(): Tray {
   let image = nativeImage.createFromPath(trayIconPath)
   if (image.isEmpty()) console.error(`tray icon could not be loaded from ${trayIconPath}`)
   if (process.platform === 'darwin') image = image.resize({ width: 18, height: 18 })
   const t = new Tray(image)
   t.setToolTip('Sayso')
-  t.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Open Sayso', click: showMainWindow },
-      { label: 'Start or stop dictation', click: () => void core.call('toggle_recording').catch(() => {}) },
-      {
-        label: 'Start or stop transcribing computer audio',
-        click: () => void core.call('toggle_capture').catch(() => {})
-      },
-      { type: 'separator' },
-      {
-        label: 'Quit',
-        click: () => {
-          quitting = true
-          app.quit()
-        }
-      }
-    ])
-  )
+  t.setContextMenu(trayMenu())
   t.on('click', showMainWindow)
   return t
 }
@@ -348,6 +394,7 @@ if (!app.requestSingleInstanceLock()) {
     core.on('event', (event: string, payload: unknown) => {
       if (event === 'status') onStatus(payload as Status)
       if (event === 'settings-changed') applySettings(payload as Settings)
+      if (event === 'transcripts-changed') void noticeCall()
       if (event === 'problems-changed') onProblems(payload as Problems)
       if (event === 'core-exit') onCoreExit()
       // What somebody is saying right now concerns the indicator and nobody else.
@@ -356,6 +403,9 @@ if (!app.requestSingleInstanceLock()) {
     })
     // The core holds the API key in memory only, so hand it over on every (re)start.
     core.on('started', () => {
+      // An engine that died in the middle of a call no longer listens.
+      void noticeCall()
+      broadcast('transcripts-changed', null)
       const key = loadKey()
       if (key) void core.call('set_api_key', { key }).catch(() => {})
     })
@@ -388,6 +438,7 @@ if (!app.requestSingleInstanceLock()) {
       })
       return filePaths[0] ? core.call<number>('start_file_transcript', { path: filePaths[0] }) : null
     })
+    ipcMain.handle('app:transcribe-call', (e) => (fromApp(e) ? transcribeCall() : null))
     ipcMain.on('app:open-external', (e, url: string) => {
       if (fromApp(e)) openExternal(url)
     })

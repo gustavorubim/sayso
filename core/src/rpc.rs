@@ -78,6 +78,7 @@ const SLOW: &[&str] = &[
     "list_transcripts",
     "retry_unwritten",
     "rewrite_text",
+    "start_call_transcript",
     "start_file_transcript",
     "test_microphone",
     "transcribe_file",
@@ -170,6 +171,7 @@ pub(crate) fn dispatch(app: &Arc<App>, method: &str, params: Value) -> Result<Va
             app.stop_transcript();
             Ok(Value::Null)
         }
+        "start_call_transcript" => to_value(app.start_call_transcript()?),
         "start_file_transcript" => to_value(app.start_file_transcript(&str_param(&params, "path")?)?),
         "clear_history" => {
             app.clear_history();

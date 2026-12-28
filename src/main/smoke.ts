@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type BrowserWindow, app, nativeImage, screen } from 'electron'
-import type { ModelInfo, Settings, Status, Transcript } from '../shared/types'
+import type { ModelInfo, Settings, Status, Transcript, TranscriptSummary } from '../shared/types'
 import type { Core } from './core'
 
 // A self-check of the packaged app, run by CI (scripts/smoke-test.mjs).
@@ -212,6 +212,24 @@ export async function runSmokeTest({ core, mainWindow, overlay, iconPaths }: Con
         const transcript = await core.call<Transcript>('get_transcript', { id })
         if (!shown) return `it was not shown; the engine has ${JSON.stringify(transcript)}`
         return transcript.lines.length > 0 || 'the transcript is empty'
+      }
+    ],
+    [
+      // The test machines have no microphone, which is the case that must not go wrong.
+      'a call is written down, or it says why not',
+      async () => {
+        const why = await core.call('start_call_transcript').then(
+          () => '',
+          (err: Error) => err.message
+        )
+        await new Promise((resolve) => setTimeout(resolve, 1500))
+        const listening = async (): Promise<boolean> =>
+          (await core.call<TranscriptSummary[]>('list_transcripts')).some((t) => t.running)
+        if (why) return !(await listening()) || `it still listens after: ${why}`
+        if (!(await listening())) return 'it stopped by itself'
+        await core.call('stop_transcript')
+        await new Promise((resolve) => setTimeout(resolve, 3000))
+        return !(await listening()) || 'it did not stop'
       }
     ],
     [

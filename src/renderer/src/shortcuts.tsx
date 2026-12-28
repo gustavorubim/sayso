@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Settings } from '../../shared/types'
 import type { AppState } from './App'
 import { Keys } from './components'
@@ -37,7 +37,8 @@ export function ShortcutInput(props: {
     setRecording(true)
   }
 
-  useEffect(() => {
+  // Before the page is painted: once it says "press keys", it has to be listening.
+  useLayoutEffect(() => {
     if (!recording) return
     const stop = (): void => setRecording(false)
     const take = (shortcut: string): void => {

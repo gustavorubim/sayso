@@ -49,6 +49,7 @@ mac:
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
     NSMicrophoneUsageDescription: Sayso records your voice while the dictation shortcut is active and turns it into text on this Mac.
+    NSAudioCaptureUsageDescription: Sayso writes down what your Mac is playing, such as a call, when you ask it to.
 
 linux:
   category: Utility

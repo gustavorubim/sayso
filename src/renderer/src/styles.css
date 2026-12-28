@@ -891,6 +891,16 @@ select {
   line-height: inherit;
 }
 
+.who {
+  margin-right: 8px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.who-you {
+  color: var(--accent);
+}
+
 .transcript p {
   white-space: pre-line;
   overflow-wrap: anywhere;

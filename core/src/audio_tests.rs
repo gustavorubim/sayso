@@ -657,3 +657,70 @@ fn a_cloud_model_that_fails_hands_over_to_a_model_on_this_computer() {
     assert_eq!(transcript.cost, 0.0);
     assert_eq!(app.spending().session.requests, 0);
 }
+
+/// Two people taking turns, with the loudspeakers also reaching the microphone, as without
+/// headphones. Everybody's words have to end up at the right name, and none of them twice.
+#[test]
+#[ignore = "needs speech models; see the top of core/src/audio_tests.rs"]
+fn both_sides_of_a_call_are_told_apart() {
+    use crate::transcripts::Who;
+    let clips = recordings("clips");
+    let (mut you, mut others) = (Vec::new(), Vec::new());
+    let (mut your_text, mut their_text) = (String::new(), String::new());
+    for (i, clip) in clips.iter().take(8).enumerate() {
+        let (side, text) = if i % 2 == 0 {
+            (&mut you, &mut your_text)
+        } else {
+            (&mut others, &mut their_text)
+        };
+        side.extend_from_slice(&clip.samples);
+        text.push_str(&clip.text);
+        text.push(' ');
+        let length = you.len().max(others.len()) + SR;
+        you.resize(length, 0.0);
+        others.resize(length, 0.0);
+    }
+    // The speakers reach the microphone 60 ms later, at a third of the loudness.
+    let delay = SR * 6 / 100;
+    for i in delay..you.len() {
+        you[i] += others[i - delay] * 0.33;
+    }
+    for model in test_models() {
+        crate::rpc::set_quiet(true);
+        let (tx, _rx) = mpsc::channel();
+        let app = Arc::new(App::new(data_dir(), tx));
+        {
+            let mut settings = app.settings.lock().unwrap();
+            settings.model_id = Some(model.id.to_string());
+            settings.language = "en".into();
+            settings.replacements.clear();
+        }
+        let ((your_tx, your_rx), (their_tx, their_rx)) = (mpsc::channel(), mpsc::channel());
+        let id = app.call_from_test(your_rx, their_rx);
+        for (yours, theirs) in you.chunks(SR / 20).zip(others.chunks(SR / 20)) {
+            your_tx.send(yours.to_vec()).unwrap();
+            their_tx.send(theirs.to_vec()).unwrap();
+        }
+        app.stop_transcript();
+        drop((your_tx, their_tx));
+        while app.list_transcripts().iter().any(|t| t.running) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let transcript = app.transcript(id).unwrap();
+        app.delete_transcript(id).unwrap();
+        assert!(transcript.complete, "{:?}", transcript.note);
+        let said = |who| {
+            let lines = transcript.lines.iter().filter(|l| l.who == Some(who));
+            lines.map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ")
+        };
+        let yours = error_rate([(your_text.as_str(), said(Who::You).as_str())]);
+        let theirs = error_rate([(their_text.as_str(), said(Who::Others).as_str())]);
+        eprintln!(
+            "{}: {yours:.1}% word errors for you, {theirs:.1}% for the others",
+            model.id
+        );
+        let limit = limits(model.id).clips + 6.0;
+        assert!(yours <= limit && theirs <= limit, "{:#?}", transcript.lines);
+        assert!(transcript.lines.windows(2).all(|l| l[0].at <= l[1].at));
+    }
+}

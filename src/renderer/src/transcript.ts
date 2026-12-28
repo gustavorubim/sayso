@@ -8,12 +8,17 @@ export function clock(seconds: number): string {
   return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`
 }
 
-/** Only the words, one phrase after another. A pause of two seconds starts a new paragraph. */
+export const speakers = { you: 'You', others: 'Others' }
+
+const label = (line: TranscriptLine): string => (line.who ? `${speakers[line.who]}: ` : '')
+
+/** Only the words, one phrase after another. A pause of two seconds, or somebody else, starts a new paragraph. */
 export function toText(lines: TranscriptLine[]): string {
   return lines
     .map((line, i) => {
       const before = lines[i - 1]
-      if (!before) return line.text
+      if (!before) return label(line) + line.text
+      if (line.who !== before.who) return `\n\n${label(line)}${line.text}`
       return (line.at - before.until >= 2 ? '\n\n' : ' ') + line.text
     })
     .join('')
@@ -21,7 +26,7 @@ export function toText(lines: TranscriptLine[]): string {
 
 /** Every phrase on a line of its own, with the time it was said. */
 export function toTimedText(lines: TranscriptLine[]): string {
-  return lines.map((line) => `[${clock(line.at)}] ${line.text}\n`).join('')
+  return lines.map((line) => `[${clock(line.at)}] ${label(line)}${line.text}\n`).join('')
 }
 
 /** Subtitles, in the format every video player reads. */
@@ -33,7 +38,10 @@ export function toSubtitles(lines: TranscriptLine[]): string {
     return `${pad(h)}:${pad(m)}:${pad(s)},${pad(ms % 1000, 3)}`
   }
   return lines
-    .map((line, i) => `${i + 1}\n${time(line.at)} --> ${time(line.until)}\n${line.text.replace(/\n+/g, '\n')}\n\n`)
+    .map(
+      (line, i) =>
+        `${i + 1}\n${time(line.at)} --> ${time(line.until)}\n${label(line)}${line.text.replace(/\n+/g, '\n')}\n\n`
+    )
     .join('')
 }
 

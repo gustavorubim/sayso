@@ -752,7 +752,7 @@ fn talks(times: usize) -> impl FnOnce(&mut Scribe) -> Option<String> + Send + 's
         for i in 0..times {
             let samples = &second_of_sound();
             let at = i as f64 * 2.0;
-            if !scribe.write(&Phrase { at, samples }) || !scribe.heard(at + 2.0) {
+            if !scribe.write(&Phrase { at, samples, who: None }) || !scribe.heard(at + 2.0) {
                 break;
             }
         }
@@ -774,7 +774,7 @@ fn a_transcript_is_written_down_with_times_and_nowhere_else() {
     let (app, target) = app_writing_to(&[]);
     hears(&app, &[Ok("Hello."), Ok(" "), Ok("Next, new line, please.")]);
     app.settings.lock().unwrap().voice_commands = true;
-    let id = app.make_transcript("a.mp3".into(), Some(6.0), talks(3)).unwrap();
+    let id = app.make_transcript("a.mp3".into(), Some(6.0), None, talks(3)).unwrap();
     is_done(&app);
     let transcript = app.transcript(id).unwrap();
     let said: Vec<_> = transcript
@@ -796,7 +796,7 @@ fn a_transcript_is_written_down_with_times_and_nowhere_else() {
 fn a_transcript_that_fails_half_way_keeps_what_it_has() {
     let (app, _) = app_writing_to(&[]);
     hears(&app, &[Ok("One."), Err("No connection.")]); // asking again would panic
-    let id = app.make_transcript("a.mp3".into(), None, talks(5)).unwrap();
+    let id = app.make_transcript("a.mp3".into(), None, None, talks(5)).unwrap();
     is_done(&app);
     let transcript = app.transcript(id).unwrap();
     assert_eq!(lines(&app, id), ["One."]);
@@ -807,7 +807,7 @@ fn a_transcript_that_fails_half_way_keeps_what_it_has() {
     // The same when the file is broken, or nobody speaks in it.
     hears(&app, &[]);
     let note = |listen: fn(&mut Scribe) -> Option<String>| {
-        let id = app.make_transcript("b.mp3".into(), None, listen).unwrap();
+        let id = app.make_transcript("b.mp3".into(), None, None, listen).unwrap();
         is_done(&app);
         let transcript = app.transcript(id).unwrap();
         (transcript.complete, transcript.note.unwrap())
@@ -823,13 +823,13 @@ fn a_transcript_that_fails_half_way_keeps_what_it_has() {
 fn a_transcript_can_be_watched_and_stopped() {
     let (app, _) = app_writing_to(&[]);
     let speech = hears_when_told(&app);
-    let id = app.make_transcript("a.mp3".into(), None, talks(100)).unwrap();
+    let id = app.make_transcript("a.mp3".into(), None, None, talks(100)).unwrap();
     speech.send("One.").unwrap();
     eventually("the first line is there", || lines(&app, id) == ["One."]);
     let list = app.list_transcripts();
     assert_eq!((list.len(), list[0].id, list[0].running), (1, id, true));
     assert!(
-        app.make_transcript("b.mp3".into(), None, talks(1)).is_err(),
+        app.make_transcript("b.mp3".into(), None, None, talks(1)).is_err(),
         "one at a time"
     );
     assert!(app.delete_transcript(id).is_err());
@@ -842,7 +842,7 @@ fn a_transcript_can_be_watched_and_stopped() {
     assert!(!transcript.complete && transcript.note.unwrap().contains("stopped"));
     app.stop_transcript(); // nothing to stop
     hears(&app, &[Ok("Again.")]);
-    let next = app.make_transcript("b.mp3".into(), None, talks(1)).unwrap();
+    let next = app.make_transcript("b.mp3".into(), None, None, talks(1)).unwrap();
     is_done(&app);
     assert_eq!(lines(&app, next), ["Again."]);
 }
@@ -851,7 +851,7 @@ fn a_transcript_can_be_watched_and_stopped() {
 fn dictation_goes_before_a_transcript() {
     let (app, target) = app_with_a_plain_key();
     let speech = hears_when_told(&app);
-    let id = app.make_transcript("a.mp3".into(), None, talks(3)).unwrap();
+    let id = app.make_transcript("a.mp3".into(), None, None, talks(3)).unwrap();
     model_is_busy(&app);
     say(&app);
     speech.send("From the file.").unwrap();
@@ -872,9 +872,13 @@ fn what_was_heard_survives_a_crash() {
     let speech = hears_when_told(&app);
     let (go, wait) = mpsc::channel::<()>();
     let id = app
-        .make_transcript("a.mp3".into(), None, move |scribe| {
+        .make_transcript("a.mp3".into(), None, None, move |scribe| {
             let samples = &second_of_sound();
-            scribe.write(&Phrase { at: 0.0, samples });
+            scribe.write(&Phrase {
+                at: 0.0,
+                samples,
+                who: None,
+            });
             scribe.save(); // as every ten seconds
             let _ = wait.recv();
             None
@@ -900,5 +904,293 @@ fn a_file_is_only_transcribed_when_it_can_be() {
     assert!(refused("a.mp3").contains("API key"));
     app.set_api_key(Some("test".into()));
     assert!(refused("a.mp3").contains("voice-activity"));
+    assert!(app.list_transcripts().is_empty(), "nothing is left behind");
+}
+
+// ---- calls ----------------------------------------------------------------------------------
+
+use crate::transcripts::{Line, Who};
+use calls::{Detector, Source as Device};
+
+/// Takes everything that is not silent for speech.
+#[derive(Default)]
+struct Loud {
+    heard: usize,
+    open: Vec<f32>,
+    done: VecDeque<(usize, Vec<f32>)>,
+}
+
+impl Detector for Loud {
+    fn listen(&mut self, sound: &[f32]) {
+        self.heard += sound.len();
+        if sound.iter().any(|s| *s != 0.0) {
+            self.open.extend_from_slice(sound);
+        } else {
+            self.finish(sound.len());
+        }
+    }
+    fn is_speaking(&self) -> bool {
+        !self.open.is_empty()
+    }
+    fn phrase(&mut self) -> Option<(usize, Vec<f32>)> {
+        self.done.pop_front()
+    }
+    fn end(&mut self) {
+        self.finish(0);
+    }
+}
+
+impl Loud {
+    fn finish(&mut self, since: usize) {
+        if !self.open.is_empty() {
+            let phrase = std::mem::take(&mut self.open);
+            self.done.push_back((self.heard - since - phrase.len(), phrase));
+        }
+    }
+}
+
+fn device(ended: Option<&str>) -> (mpsc::Sender<Vec<f32>>, Device) {
+    let (tx, sound) = mpsc::channel();
+    let recorder = Some(Recorder::fake(Vec::new(), ended.map(str::to_string)));
+    (tx, Device { recorder, sound })
+}
+
+/// Sound as loud as `level`, or silence.
+fn sound(level: f32, seconds: f64) -> Vec<f32> {
+    vec![level; (seconds * SAMPLE_RATE as f64) as usize / 512 * 512]
+}
+
+const YOU: f32 = 0.1;
+const OTHERS: f32 = 0.2;
+
+struct Call {
+    app: Arc<App>,
+    id: u64,
+    you: mpsc::Sender<Vec<f32>>,
+    others: mpsc::Sender<Vec<f32>>,
+}
+
+/// A call in which `answers` says what is understood, from the loudness and length of a phrase.
+fn call(
+    answers: impl Fn(f32, f64) -> Result<String, String> + Send + 'static,
+    open: impl FnMut(Who) -> Result<Device, String> + Send + 'static,
+) -> Call {
+    let (app, _) = app_writing_to(&[]);
+    *app.fake_speech.lock().unwrap() = Some(Box::new(move |samples: &[f32]| {
+        answers(samples[0], samples.len() as f64 / SAMPLE_RATE as f64)
+    }));
+    let ((you, your_device), (others, their_device)) = (device(Some("Gone.")), device(Some("Gone.")));
+    let loud = || Box::<Loud>::default() as Box<dyn Detector>;
+    let sides = [
+        (loud(), your_device, Duration::ZERO),
+        (loud(), their_device, Duration::ZERO),
+    ];
+    let id = app.make_call_transcript(sides, None, open).unwrap();
+    Call { app, id, you, others }
+}
+
+fn nothing_to_open(_: Who) -> Result<Device, String> {
+    Err("No microphone found.".into())
+}
+
+fn by_loudness(level: f32, _: f64) -> Result<String, String> {
+    Ok(if level == YOU { "From me." } else { "From them." }.to_string())
+}
+
+impl Call {
+    fn said(&self) -> Vec<(Who, String)> {
+        let lines = self.app.transcript(self.id).unwrap().lines;
+        lines.into_iter().map(|l| (l.who.unwrap(), l.text)).collect()
+    }
+
+    /// Hangs up, and answers with the finished transcript.
+    fn end(self) -> crate::transcripts::Transcript {
+        self.app.stop_transcript();
+        drop((self.you, self.others));
+        is_done(&self.app);
+        self.app.transcript(self.id).unwrap()
+    }
+}
+
+#[test]
+fn both_sides_of_a_call_are_written_down_in_order() {
+    let call = call(by_loudness, nothing_to_open);
+    let summary = call.app.list_transcripts().remove(0);
+    assert!(summary.running && summary.listening);
+    // You speak first, while the others are quiet; then they do, and you agree at the end.
+    for (you, others, seconds) in [
+        (YOU, 0.0, 1.0),
+        (0.0, 0.0, 1.0),
+        (0.0, OTHERS, 2.0),
+        (0.0, 0.0, 1.0),
+        (YOU, 0.0, 1.0),
+    ] {
+        call.you.send(sound(you, seconds)).unwrap();
+        call.others.send(sound(others, seconds)).unwrap();
+    }
+    eventually("the first two are written while the call goes on", || {
+        call.said().len() == 2
+    });
+    // Your last words were not finished yet when the call ended.
+    let transcript = call.end();
+    let whos: Vec<_> = transcript.lines.iter().map(|l| l.who.unwrap()).collect();
+    assert_eq!(whos, [Who::You, Who::Others, Who::You]);
+    for (line, at) in transcript.lines.iter().zip([0.0, 2.0, 5.0]) {
+        assert!((line.at - at).abs() < 0.2, "{line:?} instead of {at}");
+    }
+    assert!(
+        transcript.complete && transcript.note.is_none(),
+        "{:?}",
+        transcript.note
+    );
+}
+
+#[test]
+fn what_the_speakers_play_is_not_written_down_twice() {
+    // The microphone hears the others through the speakers, a little later and worse.
+    let answers = |level, seconds| {
+        Ok(match (level == YOU, seconds > 1.5) {
+            (false, _) => "Shall we meet on Tuesday at nine in the morning?",
+            (true, true) => "shall we meet Tuesday at nine in the morning",
+            (true, false) => "Tuesday is fine for me.",
+        }
+        .to_string())
+    };
+    let call = call(answers, nothing_to_open);
+    call.others.send(sound(OTHERS, 2.0)).unwrap();
+    call.you.send(sound(0.0, 0.1)).unwrap();
+    call.you.send(sound(YOU, 2.0)).unwrap();
+    call.you.send(sound(0.0, 1.0)).unwrap();
+    call.you.send(sound(YOU, 1.0)).unwrap();
+    call.you.send(sound(0.0, 0.5)).unwrap();
+    // Nothing of yours is written before it is clear what the others said meanwhile.
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(call.said().is_empty());
+    call.others.send(sound(0.0, 3.0)).unwrap();
+    eventually("both are written", || call.said().len() == 2);
+    let transcript = call.end();
+    let texts: Vec<_> = transcript.lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "Shall we meet on Tuesday at nine in the morning?",
+            "Tuesday is fine for me."
+        ]
+    );
+}
+
+#[test]
+fn an_echo_has_the_same_words_at_the_same_time() {
+    let line = |who, at: f64, text: &str| Line {
+        at,
+        until: at + 3.0,
+        text: text.into(),
+        who: Some(who),
+    };
+    let theirs = [line(Who::Others, 10.0, "Can you send me the numbers for March?")];
+    let echo = |at, text| calls::is_echo(&line(Who::You, at, text), &theirs);
+    assert!(echo(10.2, "can you send me the numbers for March"));
+    assert!(echo(10.2, "Send me the numbers for much"));
+    assert!(echo(10.2, "and send me the number for March"));
+    assert!(
+        !echo(60.0, "Can you send me the numbers for March?"),
+        "you repeat it later"
+    );
+    assert!(!echo(10.2, "Yes."));
+    assert!(!echo(
+        10.2,
+        "The numbers for March are not ready, I will send them tomorrow."
+    ));
+    assert!(!echo(10.2, ""));
+    assert!(!calls::is_echo(&line(Who::You, 10.0, "Hello."), &[]));
+}
+
+#[test]
+fn a_call_goes_on_when_a_device_goes_away() {
+    // Headphones are unplugged, and the default microphone takes over.
+    let (new_you, new_device) = device(None);
+    let mut new_device = Some(new_device);
+    let (first, second) = call_opening(move |who| {
+        assert_eq!(who, Who::You);
+        new_device.take().ok_or_else(|| "opened twice".to_string())
+    });
+    let mut call = first;
+    call.you.send(sound(YOU, 1.0)).unwrap();
+    call.others.send(sound(0.0, 1.0)).unwrap();
+    call.you = second; // the first sender is dropped: the device is gone
+    eventually("what was said before is written", || call.said().len() == 1);
+    call.others.send(sound(0.0, 9.0)).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    new_you.send(sound(0.0, 0.5)).unwrap();
+    new_you.send(sound(YOU, 1.0)).unwrap();
+    new_you.send(sound(0.0, 0.5)).unwrap();
+    call.others.send(sound(0.0, 5.0)).unwrap();
+    eventually("and what was said after", || call.said().len() == 2);
+    drop(new_you);
+    let transcript = call.end();
+    assert_eq!(transcript.lines[0].at, 0.0);
+    assert!(transcript.lines[1].at >= 1.4, "{:?}", transcript.lines);
+    assert!(transcript.complete);
+}
+
+fn call_opening(open: impl FnMut(Who) -> Result<Device, String> + Send + 'static) -> (Call, mpsc::Sender<Vec<f32>>) {
+    (call(by_loudness, open), mpsc::channel().0)
+}
+
+#[test]
+fn a_call_without_a_microphone_says_so_and_keeps_the_others() {
+    let (mut call, nobody) = call_opening(nothing_to_open);
+    call.you = nobody;
+    call.others.send(sound(OTHERS, 1.0)).unwrap();
+    call.others.send(sound(0.0, 1.0)).unwrap();
+    eventually("the others are written", || call.said().len() == 1);
+    let transcript = call.end();
+    let note = transcript.note.unwrap();
+    assert!(
+        note.contains("microphone could not be heard") && note.contains("No microphone found"),
+        "{note}"
+    );
+    assert!(transcript.complete, "it was heard to the end");
+}
+
+#[test]
+fn ending_a_call_twice_leaves_out_the_rest() {
+    let call = call(by_loudness, nothing_to_open);
+    let speech = hears_when_told(&call.app);
+    for _ in 0..5 {
+        call.others.send(sound(OTHERS, 1.0)).unwrap();
+        call.others.send(sound(0.0, 1.0)).unwrap();
+    }
+    model_is_busy(&call.app);
+    call.app.stop_transcript();
+    let summary = call.app.list_transcripts().remove(0);
+    assert!(summary.running && !summary.listening, "the rest is still being written");
+    call.app.stop_transcript();
+    speech.send("The first.").unwrap();
+    is_done(&call.app);
+    let transcript = call.app.transcript(call.id).unwrap();
+    assert_eq!(transcript.lines.len(), 1);
+    assert!(!transcript.complete);
+}
+
+#[test]
+fn a_call_that_fails_lets_go_of_the_microphone() {
+    let call = call(|_, _| Err("No connection.".into()), nothing_to_open);
+    call.others.send(sound(OTHERS, 1.0)).unwrap();
+    call.others.send(sound(0.0, 1.0)).unwrap();
+    is_done(&call.app);
+    eventually("nobody listens any more", || call.you.send(Vec::new()).is_err());
+    let transcript = call.app.transcript(call.id).unwrap();
+    assert_eq!(transcript.note.as_deref(), Some("No connection."));
+    assert!(!transcript.complete);
+}
+
+#[test]
+fn a_call_is_only_listened_to_when_it_can_be_written_down() {
+    let (app, _) = app_writing_to(&[]);
+    assert!(app.start_call_transcript().unwrap_err().contains("speech model"));
+    app.settings.lock().unwrap().model_id = Some(cloud::CATALOG[0].id.into());
+    app.set_api_key(Some("test".into()));
+    assert!(app.start_call_transcript().unwrap_err().contains("voice-activity"));
     assert!(app.list_transcripts().is_empty(), "nothing is left behind");
 }

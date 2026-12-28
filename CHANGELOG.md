@@ -13,6 +13,9 @@ follow [Semantic Versioning](https://semver.org).
 - A shortcut to write the last dictation again
 - Transcripts: have an audio or video file written down, with the time of each phrase. Copy the text, or save it with
   times or as subtitles
+- Write down a call, both sides of it: what you say and what the others say, each with a name and a time. Use headphones
+  for the best result
+- Computer audio on macOS 14.6 and newer
 - See your words while you speak: an option in Settings shows them in the listening indicator, a second or so behind
   you. It works with the model you already have
 - Rewrite styles: have your words written as an email, a chat message or notes
@@ -26,6 +29,8 @@ follow [Semantic Versioning](https://semver.org).
 
 ### Fixed
 
+- Computer audio is written when the sound stops, not only when it starts again
+- On Linux, the list of microphones no longer depends on opening each of them
 - One unreadable entry in the record of cloud costs no longer empties the whole record
 - Update checks while offline leave one line in the log file instead of a page
 

@@ -17,6 +17,7 @@ const api: SttApi = {
   hasRewriteKey: () => ipcRenderer.invoke('rewrite:has-key'),
   setRewriteKey: (key: string) => ipcRenderer.invoke('rewrite:set-key', key),
   transcribeFile: () => ipcRenderer.invoke('app:transcribe-file'),
+  transcribeCall: () => ipcRenderer.invoke('app:transcribe-call'),
   openExternal: (url: string) => ipcRenderer.send('app:open-external', url),
   showLog: () => ipcRenderer.send('app:show-log')
 } as SttApi

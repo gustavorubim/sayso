@@ -70,12 +70,41 @@ impl Recorder {
     }
 }
 
+/// What people call this device, and what it is stored as in the settings. `None` for the many
+/// ways Linux has of naming the same device once more.
+fn name_of(device: &cpal::Device) -> Option<String> {
+    let description = device.description().ok()?;
+    if cfg!(target_os = "linux") {
+        linux_name(description.driver().unwrap_or_default(), description.name())
+    } else {
+        Some(description.name().to_string())
+    }
+}
+
+/// ALSA lists each device a dozen times: `hw:`, `front:`, `dsnoop:` and so on. Sayso has always
+/// shown the general ones by their short name, and each card once.
+fn linux_name(id: &str, description: &str) -> Option<String> {
+    if ["default", "pipewire", "pulse", "jack", "oss"].contains(&id) {
+        return Some(id.to_string());
+    }
+    id.starts_with("plughw:").then(|| description.to_string())
+}
+
+/// Whether a device is the one stored as `wanted`. Up to version 0.9, Linux cards were stored
+/// without the part after the comma: `HDA Intel PCH` for `HDA Intel PCH, ALC257 Analog`.
+fn is_called(name: &str, wanted: &str) -> bool {
+    name == wanted || (cfg!(target_os = "linux") && name.split(", ").next() == Some(wanted))
+}
+
 pub fn input_devices() -> Vec<String> {
     let host = cpal::default_host();
-    match host.input_devices() {
-        Ok(devices) => devices.filter_map(|d| d.name().ok()).collect(),
+    let mut names: Vec<String> = match host.input_devices() {
+        Ok(devices) => devices.filter_map(|d| name_of(&d)).collect(),
         Err(_) => Vec::new(),
-    }
+    };
+    let mut seen = std::collections::HashSet::new();
+    names.retain(|name| seen.insert(name.clone()));
+    names
 }
 
 /// The microphone called `name`, or the default one. Also returns `name` if it is not there.
@@ -83,7 +112,7 @@ fn pick_device(name: Option<&str>) -> Result<(cpal::Device, Option<String>), Str
     let host = cpal::default_host();
     if let Some(name) = name {
         if let Ok(mut devices) = host.input_devices() {
-            if let Some(d) = devices.find(|d| d.name().map(|n| n == name).unwrap_or(false)) {
+            if let Some(d) = devices.find(|d| name_of(d).is_some_and(|n| is_called(&n, name))) {
                 return Ok((d, None));
             }
         }
@@ -96,27 +125,61 @@ fn pick_device(name: Option<&str>) -> Result<(cpal::Device, Option<String>), Str
 }
 
 /// The device and format for recording what the computer plays.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn system_audio() -> Result<(cpal::Device, cpal::SupportedStreamConfig), String> {
-    // WASAPI can open an *output* device for input: that is a loopback of what it plays.
+    // Opening an *output* device for input gives a copy of what it plays. macOS can do this
+    // since version 14.6.
     let device = cpal::default_host()
         .default_output_device()
         .ok_or("No sound output device found.")?;
+    #[cfg(target_os = "macos")]
+    if !macos_can_record_output(&macos_version()) {
+        return Err("Writing down what the Mac plays needs macOS 14.6 or newer.".into());
+    }
+    // For a headset that is one device for both directions, it would be its microphone.
+    if cfg!(target_os = "macos") && device.supports_input() {
+        return Err(
+            "Your sound output is also a microphone, so Sayso cannot tell the two apart. Choose another output in \
+             System Settings, such as the built-in speakers or a headphone socket."
+                .into(),
+        );
+    }
     let config = device
         .default_output_config()
         .map_err(|e| format!("Could not read the sound output format: {e}"))?;
     Ok((device, config))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn macos_version() -> String {
+    std::process::Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_can_record_output(version: &str) -> bool {
+    let mut parts = version.trim().split('.').map(|part| part.parse().unwrap_or(0));
+    let mut next = || parts.next().unwrap_or(0);
+    (next(), next()) >= (14, 6)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn system_audio() -> Result<(cpal::Device, cpal::SupportedStreamConfig), String> {
     // PulseAudio and PipeWire expose each output as an input called "Monitor of …".
     let host = cpal::default_host();
-    let monitor = host.input_devices().ok().and_then(|mut devices| {
-        devices.find(|d| d.name().map(|n| n.to_lowercase().contains("monitor")).unwrap_or(false))
-    });
+    let is_monitor = |d: &cpal::Device| {
+        d.description()
+            .is_ok_and(|d| d.name().to_lowercase().contains("monitor"))
+    };
+    let monitor = host
+        .input_devices()
+        .ok()
+        .and_then(|mut devices| devices.find(is_monitor));
     let device = monitor.ok_or(
-        "Capturing computer audio is not available here yet. It works on Windows, and on Linux when a \"Monitor\" input device exists.",
+        "Capturing computer audio is not available here. On Linux it needs an input device called \"Monitor\".",
     )?;
     let config = device
         .default_input_config()
@@ -124,12 +187,30 @@ fn system_audio() -> Result<(cpal::Device, cpal::SupportedStreamConfig), String>
     Ok((device, config))
 }
 
+/// The silence to add to sound that has fallen behind the clock. Windows delivers nothing at all
+/// while nothing plays: without this, the last words before a pause would wait for the next
+/// sound to be written, and times would be wrong. Also how much to leave out, because the
+/// computer was asleep: the microphone has heard nothing then either.
+fn missing_silence(elapsed: Duration, received: usize, rate: u32) -> (usize, usize) {
+    let expected = (elapsed.as_secs_f64() * rate as f64) as usize;
+    let behind = expected.saturating_sub(received);
+    // Sound that is only a little late still arrives.
+    let late = rate as usize * 3 / 10;
+    if behind > rate as usize * 5 {
+        (0, behind)
+    } else if behind > late {
+        (behind - late / 2, 0)
+    } else {
+        (0, 0)
+    }
+}
+
 fn build_stream<T>(
     device: &cpal::Device,
-    config: &cpal::StreamConfig,
+    config: cpal::StreamConfig,
     buffer: Arc<Mutex<Vec<f32>>>,
     lost: Arc<AtomicBool>,
-) -> Result<cpal::Stream, cpal::BuildStreamError>
+) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + Send + 'static,
     f32: FromSample<T>,
@@ -145,12 +226,18 @@ where
                 buf.push(sum / frame.len() as f32);
             }
         },
-        move |err| {
+        move |err: cpal::Error| {
+            use cpal::ErrorKind::{DeviceChanged, DeviceNotAvailable, StreamInvalidated, Xrun};
+            // The default device is another one now, and the stream has moved along; or the
+            // computer was too busy for a moment.
+            if matches!(err.kind(), DeviceChanged | Xrun) {
+                return;
+            }
             // Once per recording is enough: some drivers repeat an error many times a second.
             if !std::mem::replace(&mut reported, true) {
                 eprintln!("audio stream error: {err}");
             }
-            if matches!(err, cpal::StreamError::DeviceNotAvailable) {
+            if matches!(err.kind(), DeviceNotAvailable | StreamInvalidated) {
                 lost.store(true, Ordering::SeqCst);
             }
         },
@@ -166,6 +253,8 @@ pub struct Listeners {
     pub live: Option<mpsc::Sender<Vec<f32>>>,
     /// Gets a copy, for showing words early. Nothing depends on it.
     pub preview: Option<mpsc::Sender<Vec<f32>>>,
+    /// This is not a dictation, so the indicator must not move with it.
+    pub in_background: bool,
 }
 
 /// The sound that came in since the last call. With `forget` it is handed over, so that memory
@@ -183,7 +272,11 @@ fn take_fresh(recording: &mut Vec<f32>, copied: &mut usize, forget: bool) -> Vec
 /// device went away, `on_end` is called; it must not wait for the recording.
 pub fn start(
     source: Source,
-    Listeners { live, preview }: Listeners,
+    Listeners {
+        live,
+        preview,
+        in_background,
+    }: Listeners,
     on_end: impl FnOnce() + Send + 'static,
 ) -> Result<Recorder, String> {
     let stop = Arc::new(AtomicBool::new(false));
@@ -208,14 +301,18 @@ pub fn start(
             };
             let format = supported.sample_format();
             let config: cpal::StreamConfig = supported.into();
-            let rate = config.sample_rate.0;
+            let rate = config.sample_rate;
             let buffer = Arc::new(Mutex::new(Vec::<f32>::with_capacity(rate as usize * 30)));
             let stream = match format {
-                cpal::SampleFormat::F32 => build_stream::<f32>(&device, &config, buffer.clone(), lost.clone()),
-                cpal::SampleFormat::I16 => build_stream::<i16>(&device, &config, buffer.clone(), lost.clone()),
-                cpal::SampleFormat::U16 => build_stream::<u16>(&device, &config, buffer.clone(), lost.clone()),
-                cpal::SampleFormat::I32 => build_stream::<i32>(&device, &config, buffer.clone(), lost.clone()),
-                cpal::SampleFormat::U8 => build_stream::<u8>(&device, &config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::F32 => build_stream::<f32>(&device, config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::F64 => build_stream::<f64>(&device, config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::I8 => build_stream::<i8>(&device, config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::I16 => build_stream::<i16>(&device, config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::I24 => build_stream::<cpal::I24>(&device, config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::I32 => build_stream::<i32>(&device, config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::U8 => build_stream::<u8>(&device, config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::U16 => build_stream::<u16>(&device, config, buffer.clone(), lost.clone()),
+                cpal::SampleFormat::U32 => build_stream::<u32>(&device, config, buffer.clone(), lost.clone()),
                 other => return Err(format!("Unsupported microphone sample format: {other:?}")),
             }
             .map_err(|e| format!("Could not open the microphone: {e}"))?;
@@ -245,11 +342,19 @@ pub fn start(
             None
         };
         let mut copied = 0;
+        let mut received = 0;
         let mut send_fresh = |last: bool| {
             if live.is_none() && preview.is_none() {
                 return;
             }
-            let fresh = take_fresh(&mut buffer.lock().unwrap(), &mut copied, live.is_some());
+            let mut fresh = take_fresh(&mut buffer.lock().unwrap(), &mut copied, live.is_some());
+            received += fresh.len();
+            if source == Source::SystemAudio {
+                let (silence, asleep) = missing_silence(started.elapsed(), received, rate);
+                received += silence + asleep;
+                // It was quiet before what has just come in.
+                fresh.splice(0..0, std::iter::repeat_n(0.0, silence));
+            }
             if fresh.is_empty() && !last {
                 return;
             }
@@ -289,7 +394,9 @@ pub fn start(
                 let tail = &buf[buf.len().saturating_sub(window)..];
                 rms(tail)
             };
-            rpc::emit("level", level);
+            if !in_background {
+                rpc::emit("level", level);
+            }
             send_fresh(false);
         };
         if ended.is_some() {
@@ -379,6 +486,73 @@ pub fn linear_resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn silence_fills_the_gaps_when_nothing_plays() {
+        let after = |ms: u64, received: usize| missing_silence(Duration::from_millis(ms), received, 48_000).0;
+        assert_eq!(after(1000, 48_000), 0);
+        assert_eq!(after(1000, 40_000), 0, "a little late is not missing");
+        assert_eq!(after(1000, 60_000), 0);
+        // However long nothing plays, the sound stays close behind the clock.
+        let mut received = 0;
+        for tick in 1..2000 {
+            received += after(tick * 50, received);
+            let behind = tick as f64 * 0.05 - received as f64 / 48_000.0;
+            assert!((-0.001..=0.301).contains(&behind), "{behind} s behind after {tick}");
+        }
+        // Hours of sleep are not hours of silence, which would not fit into memory.
+        let night = Duration::from_secs(8 * 3600);
+        assert_eq!(missing_silence(night, 48_000, 48_000), (0, 48_000 * (8 * 3600 - 1)));
+    }
+
+    #[test]
+    fn old_macs_are_told_apart() {
+        for (version, can) in [
+            ("14.6.1\n", true),
+            ("15.0", true),
+            ("26", true),
+            ("14.5", false),
+            ("13.7.8", false),
+            ("", false),
+        ] {
+            assert_eq!(macos_can_record_output(version), can, "{version}");
+        }
+    }
+
+    /// See build.rs. If this fails, Sayso does not start on macOS before 14.2.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn functions_only_new_macs_have_are_optional() {
+        let out = std::process::Command::new("nm")
+            .arg("-m")
+            .arg(std::env::current_exe().unwrap())
+            .output()
+            .unwrap();
+        let symbols = String::from_utf8_lossy(&out.stdout);
+        let tap: Vec<&str> = symbols
+            .lines()
+            .filter(|l| l.contains("AudioHardwareCreateProcessTap"))
+            .collect();
+        assert!(!tap.is_empty() && tap.iter().all(|l| l.contains("weak")), "{tap:?}");
+    }
+
+    #[test]
+    fn linux_microphones_keep_their_names() {
+        let card = "HDA Intel PCH, ALC257 Analog";
+        assert_eq!(linux_name("pulse", "PulseAudio Sound Server").unwrap(), "pulse");
+        assert_eq!(linux_name("plughw:CARD=PCH,DEV=0", card).unwrap(), card);
+        for again in [
+            "hw:CARD=PCH,DEV=0",
+            "front:CARD=PCH,DEV=0",
+            "sysdefault:CARD=PCH",
+            "null",
+        ] {
+            assert_eq!(linux_name(again, card), None);
+        }
+        assert!(is_called("USB Microphone", "USB Microphone"));
+        assert!(!is_called("USB Microphone", "USB"));
+        assert_eq!(is_called(card, "HDA Intel PCH"), cfg!(target_os = "linux"));
+    }
 
     #[test]
     fn listening_along_takes_nothing_away_from_the_recording() {

@@ -79,6 +79,7 @@ describe('protocol types', () => {
       'toggle_capture',
       'transcribe_file',
       'start_file_transcript',
+      'start_call_transcript',
       'set_api_key'
     ]) {
       expect(allowed, `${method} must not be callable from the interface`).not.toContain(`'${method}'`)
