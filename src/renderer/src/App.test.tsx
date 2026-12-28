@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Settings } from '../../shared/types'
+import type { Settings, Transcript } from '../../shared/types'
 import { App } from './App'
 import { PageBoundary } from './components'
 import { type FakeCore, type Initial, cloudModel, fakeCore, finishDownload, model } from './test/fake-core'
@@ -763,6 +763,106 @@ describe('settings', () => {
     // The error is shown without Electron's wrapper text.
     expect(screen.getByRole('alert').textContent).not.toContain('remote method')
     await waitFor(() => expect(toggle().checked).toBe(false))
+  })
+})
+
+describe('transcripts', () => {
+  const interview: Transcript = {
+    id: 1000,
+    title: 'Interview.mp3',
+    model: 'fast',
+    seconds: 65,
+    lines: [
+      { at: 0, until: 2, text: 'Welcome to the show.' },
+      { at: 61, until: 63, text: 'Goodbye.' }
+    ],
+    complete: true,
+    cost: 0
+  }
+
+  it('transcribes a file and shows the lines as they come', async () => {
+    const core = await start(withModel)
+    await open('Transcripts')
+    expect(await screen.findByText('Nothing here yet.')).toBeTruthy()
+    expect(screen.getByText(/Nothing is sent anywhere/)).toBeTruthy()
+
+    core.chosen = 1000
+    core.making = 1000
+    core.transcripts = [{ ...interview, lines: [], complete: false, seconds: 0 }]
+    fireEvent.click(screen.getByRole('button', { name: /Choose an audio or video file/ }))
+    expect(await screen.findByRole('heading', { name: 'Interview.mp3' })).toBeTruthy()
+
+    const heard = (index: number, seconds: number): void =>
+      act(() => {
+        core.transcripts[0].lines.push(interview.lines[index])
+        core.emit('transcript-progress', { id: 1000, seconds, total: 130, line: interview.lines[index], index })
+      })
+    await waitFor(() => expect(core.callsTo('get_transcript').length).toBeGreaterThan(0))
+    heard(0, 2)
+    expect(await screen.findByText('Welcome to the show.')).toBeTruthy()
+    heard(1, 65)
+    expect(await screen.findByText('Goodbye.')).toBeTruthy()
+    expect(screen.getAllByRole('listitem').filter((li) => li.closest('.transcript'))).toHaveLength(2)
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('50')
+    act(() => core.emit('transcript-progress', { id: 7, seconds: 1, total: 1, line: interview.lines[0], index: 2 }))
+    expect(screen.getAllByText('Welcome to the show.')).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(core.callsTo('stop_transcript')).toHaveLength(1))
+    core.making = null
+    core.transcripts[0].note = 'You stopped this before the end.'
+    act(() => core.emit('transcripts-changed', null))
+    expect(await screen.findByText('You stopped this before the end.')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the text' }))
+    await waitFor(() => expect(core.callsTo('copy_text')).toEqual([{ text: 'Welcome to the show.\n\nGoodbye.' }]))
+  })
+
+  it('catches up when a line was missed', async () => {
+    const core = await start(withModel)
+    core.transcripts = [{ ...interview, lines: [] }]
+    core.making = 1000
+    await open('Transcripts')
+    fireEvent.click(await screen.findByRole('button', { name: 'Interview.mp3' }))
+    await waitFor(() => expect(core.callsTo('get_transcript').length).toBeGreaterThan(0))
+    core.transcripts = [interview]
+    act(() =>
+      core.emit('transcript-progress', { id: 1000, seconds: 63, total: null, line: interview.lines[1], index: 1 })
+    )
+    expect(await screen.findByText('Welcome to the show.')).toBeTruthy()
+    expect(screen.getAllByText('Goodbye.')).toHaveLength(1)
+  })
+
+  it('says why a file cannot be used, and what a cloud model costs', async () => {
+    const core = await start({
+      settings: { model_id: 'maker/cloud' },
+      models: [cloudModel('maker/cloud', 'Cloud Model')],
+      hasKey: true
+    })
+    await open('Transcripts')
+    expect(await screen.findByText(/sent to OpenRouter and on to Maker.*about \$0\.24 for an hour/)).toBeTruthy()
+    const choose = screen.getByRole<HTMLButtonElement>('button', { name: /Choose an audio or video file/ })
+    core.chosen = 'There is no sound in that file.'
+    fireEvent.click(choose)
+    expect(await screen.findByText('There is no sound in that file.')).toBeTruthy()
+    core.chosen = null // changed their mind
+    fireEvent.click(choose)
+    await waitFor(() => expect(choose.disabled).toBe(false))
+    expect(screen.getByRole('heading', { name: 'Transcripts' })).toBeTruthy()
+  })
+
+  it('needs a model, and deletes only when asked twice', async () => {
+    const core = await start()
+    core.transcripts = [interview]
+    await open('Transcripts')
+    expect(await screen.findByText(/Download a speech model first/)).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Choose an audio/ }).disabled).toBe(true)
+    fireEvent.click(await screen.findByRole('button', { name: 'Interview.mp3' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    expect(core.callsTo('delete_transcript')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete this transcript' }))
+    expect(await screen.findByText('Nothing here yet.')).toBeTruthy()
+    expect(core.callsTo('delete_transcript')).toEqual([{ id: 1000 }])
   })
 })
 

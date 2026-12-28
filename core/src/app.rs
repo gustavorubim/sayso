@@ -20,12 +20,15 @@ use crate::paste::NotWritten;
 use crate::rewrite::Shape;
 use crate::settings::Settings;
 use crate::spending::{self, Hour, Spending};
+use crate::transcripts;
 use crate::{cloud, models, paste, rewrite, rpc, textproc};
 
 mod preview;
 mod queue;
+mod transcribing;
 
 use queue::Flow;
+use transcribing::Making;
 
 #[derive(Serialize, Clone)]
 pub struct Status {
@@ -179,6 +182,9 @@ pub struct App {
     next_session: AtomicU64,
     /// The model that was last too slow to show words early, and how many times in a row.
     slow_previews: Mutex<(Option<String>, u32)>,
+    transcripts: transcripts::Store,
+    /// The transcript that is being made, if any.
+    making: Mutex<Option<Making>>,
     deliver: Box<Deliver>,
     #[cfg(test)]
     pub fake_speech: Mutex<Option<FakeSpeech>>,
@@ -223,6 +229,8 @@ impl App {
         let history = history::load(&data_dir.join("history.json"));
         let spent = spending::load(&data_dir.join("spending.json"));
         let app = Self {
+            transcripts: transcripts::Store::new(&data_dir),
+            making: Mutex::default(),
             data_dir,
             settings: Mutex::new(settings),
             history: Mutex::new(history),
@@ -730,37 +738,14 @@ impl App {
         if flow.is_full() {
             return still_writing();
         }
-        let (model_id, device, timing, holds_modifiers) = {
+        let (device, timing, holds_modifiers) = {
             let s = self.settings.lock().unwrap();
             let holds_modifiers = slot.is_some_and(|slot| s.holds_modifiers(slot));
-            (
-                s.model_id.clone(),
-                s.input_device.clone(),
-                s.timing.clone(),
-                holds_modifiers,
-            )
+            (s.input_device.clone(), s.timing.clone(), holds_modifiers)
         };
-        if let Some(model) = model_id.as_deref().and_then(cloud::find) {
-            if !self.has_api_key() {
-                emit_status(
-                    "error",
-                    Some(format!(
-                        "Add your OpenRouter API key under Rewrite to use {}",
-                        model.name
-                    )),
-                );
-                return;
-            }
-        } else {
-            let installed = model_id
-                .as_deref()
-                .and_then(models::find)
-                .map(|m| m.is_installed(&self.models_dir()))
-                .unwrap_or(false);
-            if !installed {
-                emit_status("error", Some("Download a speech model first".into()));
-                return;
-            }
+        if let Err(e) = self.can_transcribe() {
+            emit_status("error", Some(e));
+            return;
         }
         if kind == Kind::Rewrite && self.api_key.lock().unwrap().is_none() {
             emit_status("error", Some("Add your OpenRouter API key under Rewrite first".into()));

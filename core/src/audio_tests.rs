@@ -517,6 +517,75 @@ fn words_appear_while_somebody_speaks() {
     }
 }
 
+/// A file from the outside all the way to a saved transcript, with a dictation in the middle.
+#[test]
+#[ignore = "needs speech models; see the top of core/src/audio_tests.rs"]
+fn an_audio_file_becomes_a_transcript() {
+    let (samples, reference) = long_recording();
+    let wav = std::env::temp_dir().join(format!("sayso-transcript-test-{}.wav", std::process::id()));
+    assert!(sherpa_onnx::write(&wav.to_string_lossy(), &samples, SAMPLE_RATE as i32));
+    let video = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/audio/formats/video.mp4");
+    let clip = &recordings("clips")[1];
+    for model in test_models() {
+        crate::rpc::set_quiet(true);
+        let (tx, _rx) = mpsc::channel();
+        let app = Arc::new(App::new(data_dir(), tx));
+        {
+            let mut settings = app.settings.lock().unwrap();
+            settings.model_id = Some(model.id.to_string());
+            settings.language = "en".into();
+            settings.replacements.clear();
+        }
+        let is_running = || app.list_transcripts().iter().any(|t| t.running);
+        let finish = |id: u64| {
+            while is_running() {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            let transcript = app.transcript(id).unwrap();
+            app.delete_transcript(id).unwrap();
+            transcript
+        };
+        let id = app.start_file_transcript(&wav.to_string_lossy()).unwrap();
+        let start = std::time::Instant::now();
+        let dictated = app.transcribe_samples(&clip.samples).unwrap();
+        eprintln!(
+            "{}: a dictation meanwhile took {:.1} s",
+            model.id,
+            start.elapsed().as_secs_f32()
+        );
+        assert!(is_running(), "the dictation had to wait for the whole file");
+        assert!(
+            error_rate([(clip.text.as_str(), dictated.as_str())]) < 30.0,
+            "{dictated}"
+        );
+
+        let transcript = finish(id);
+        assert!(transcript.complete, "{:?}", transcript.note);
+        let seconds = samples.len() as f64 / SR as f64;
+        assert!((transcript.seconds - seconds).abs() < 0.1, "{}", transcript.seconds);
+        let mut before = 0.0;
+        for line in &transcript.lines {
+            assert!(
+                line.at >= before && line.until > line.at && line.until <= seconds + 0.1,
+                "{line:?}"
+            );
+            before = line.until;
+        }
+        let text: Vec<&str> = transcript.lines.iter().map(|l| l.text.as_str()).collect();
+        let rate = error_rate([(reference.as_str(), text.join(" ").as_str())]);
+        eprintln!("{}: {} lines, {rate:.1}% word errors", model.id, text.len());
+        assert!(
+            rate <= limits(model.id).clips + 4.0,
+            "{}: {rate:.1}%: {text:?}",
+            model.id
+        );
+
+        let short = finish(app.start_file_transcript(&video.to_string_lossy()).unwrap());
+        assert!(short.complete && !short.lines.is_empty(), "{short:?}");
+    }
+    let _ = std::fs::remove_file(wav);
+}
+
 #[test]
 #[ignore = "needs speech models; see the top of core/src/audio_tests.rs"]
 fn voice_activity_detection_finds_speech_and_ignores_silence() {

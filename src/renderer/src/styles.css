@@ -850,6 +850,52 @@ select {
   margin-left: auto;
 }
 
+/* ---- transcripts ---- */
+
+.transcript-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.transcript-running {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.transcript-running .progress {
+  flex: 1;
+  margin-top: 0;
+}
+
+.transcript {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  user-select: text;
+}
+
+.transcript li {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  padding: 5px 0;
+}
+
+.transcript time {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+}
+
+.transcript p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 /* ---- notice ---- */
 
 .notice {

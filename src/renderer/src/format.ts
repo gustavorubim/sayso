@@ -167,3 +167,13 @@ export function spentSince(
       })
   return { today: total(day), week: total(week), month: total(month) }
 }
+
+/** Offers text as a file; the person chooses where it goes. */
+export function saveFile(name: string, contents: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([contents], { type }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+}

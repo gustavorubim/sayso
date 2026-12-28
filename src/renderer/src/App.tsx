@@ -19,11 +19,13 @@ import { HomePage } from './pages/Home'
 import { ModelsPage } from './pages/Models'
 import { RewritePage } from './pages/Rewrite'
 import { SettingsPage } from './pages/SettingsPage'
+import { TranscriptsPage } from './pages/Transcripts'
 
-type Page = 'home' | 'models' | 'rewrite' | 'dictionary' | 'history' | 'settings'
+type Page = 'home' | 'transcripts' | 'models' | 'rewrite' | 'dictionary' | 'history' | 'settings'
 
 const NAV: { id: Page; label: string }[] = [
   { id: 'home', label: 'Dictate' },
+  { id: 'transcripts', label: 'Transcripts' },
   { id: 'models', label: 'Speech models' },
   { id: 'rewrite', label: 'Rewrite' },
   { id: 'dictionary', label: 'Dictionary' },
@@ -286,6 +288,7 @@ export function App(): React.JSX.Element {
         <Attention {...state} />
         <PageBoundary key={page}>
           {page === 'home' && <HomePage {...state} />}
+          {page === 'transcripts' && <TranscriptsPage {...state} />}
           {page === 'models' && <ModelsPage {...state} />}
           {page === 'rewrite' && <RewritePage {...state} />}
           {page === 'dictionary' && <DictionaryPage {...state} />}

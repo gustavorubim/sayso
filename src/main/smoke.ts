@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { type BrowserWindow, app, nativeImage, screen } from 'electron'
-import type { ModelInfo, Settings, Status } from '../shared/types'
+import type { ModelInfo, Settings, Status, Transcript } from '../shared/types'
 import type { Core } from './core'
 
 // A self-check of the packaged app, run by CI (scripts/smoke-test.mjs).
@@ -187,6 +187,31 @@ export async function runSmokeTest({ core, mainWindow, overlay, iconPaths }: Con
         const got = new Set(normalise(transcript))
         const found = expected.filter((word) => got.has(word)).length
         return found >= expected.length * 0.8 || `expected "${expected.join(' ')}", got "${transcript.trim()}"`
+      }
+    ],
+    [
+      'a file becomes a transcript on the screen',
+      async () => {
+        const wav = process.env['SAYSO_SMOKE_AUDIO']
+        if (!wav || !process.env['SAYSO_SMOKE_MODEL']) return 'skipped: no speech model was provided'
+        const path = join(dirname(wav), '..', 'formats', 'voice.m4a')
+        if (!existsSync(path)) return `recording not found: ${path}`
+        const id = await core.call<number>('start_file_transcript', { path })
+        const shown = await waitFor(
+          mainWindow,
+          `(async () => {
+            const button = (text) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text)
+            const said = document.querySelector('.transcript li p')?.textContent
+            if (said) return said.toLowerCase().includes('cutter') || said.toLowerCase().includes('coast')
+            const next = button('voice.m4a') ?? button('Transcripts')
+            next?.click()
+            return false
+          })()`,
+          60_000
+        )
+        const transcript = await core.call<Transcript>('get_transcript', { id })
+        if (!shown) return `it was not shown; the engine has ${JSON.stringify(transcript)}`
+        return transcript.lines.length > 0 || 'the transcript is empty'
       }
     ],
     [

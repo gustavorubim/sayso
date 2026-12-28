@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import type { AppState } from '../App'
 import { Toggle } from '../components'
 import { fromCsv, merge, toCsv } from '../dictionary'
-import { errorText } from '../format'
+import { errorText, saveFile } from '../format'
 
 export function DictionaryPage(s: AppState): React.JSX.Element {
   const [from, setFrom] = useState('')
@@ -22,12 +22,7 @@ export function DictionaryPage(s: AppState): React.JSX.Element {
   }
 
   const save = (): void => {
-    const url = URL.createObjectURL(new Blob([toCsv(list)], { type: 'text/csv' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'Sayso dictionary.csv'
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    saveFile('Sayso dictionary.csv', toCsv(list), 'text/csv')
   }
 
   const load = async (chosen: File | undefined): Promise<void> => {
