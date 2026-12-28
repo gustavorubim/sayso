@@ -19,6 +19,8 @@ export interface Settings {
   output: 'paste' | 'type' | 'copy'
   restore_clipboard: boolean
   show_overlay: boolean
+  /** Show words in the indicator while they are spoken. */
+  show_words: boolean
   launch_at_login: boolean
   remove_fillers: boolean
   voice_commands: boolean
@@ -153,6 +155,8 @@ export interface CoreEvents {
   update: UpdateState
   status: Status
   level: number
+  /** The words heard so far, for the indicator only. They may still change. */
+  words: string
   'download-progress': DownloadProgress
   'settings-changed': Settings
   'history-changed': null

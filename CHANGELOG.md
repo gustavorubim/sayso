@@ -3,6 +3,14 @@
 Notable changes to Sayso. The format follows [Keep a Changelog](https://keepachangelog.com), and versions
 follow [Semantic Versioning](https://semver.org).
 
+## 0.9.0
+
+### Added
+
+- See your words while you speak: an option in Settings shows them in the listening indicator, a second or so behind
+  you. It works with the model you already have
+
+
 ## 0.8.0
 
 ### Added

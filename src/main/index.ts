@@ -342,7 +342,9 @@ if (!app.requestSingleInstanceLock()) {
       if (event === 'settings-changed') applySettings(payload as Settings)
       if (event === 'problems-changed') onProblems(payload as Problems)
       if (event === 'core-exit') onCoreExit()
-      broadcast(event, payload)
+      // What somebody is saying right now concerns the indicator and nobody else.
+      if (event === 'words') overlay?.webContents.send('core:event', event, payload)
+      else broadcast(event, payload)
     })
     // The core holds the API key in memory only, so hand it over on every (re)start.
     core.on('started', () => {

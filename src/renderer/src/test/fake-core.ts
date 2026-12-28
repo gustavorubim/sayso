@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   output: 'paste',
   restore_clipboard: true,
   show_overlay: true,
+  show_words: false,
   launch_at_login: false,
   remove_fillers: false,
   voice_commands: true,

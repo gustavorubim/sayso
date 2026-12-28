@@ -970,6 +970,36 @@ select {
   font-size: 13px;
 }
 
+/* The words so far: two lines, and when there are more, the last two. */
+.pill-speaking {
+  width: 360px;
+  height: auto;
+  min-height: 44px;
+  padding: 8px 18px;
+}
+
+.pill-speaking > :not(.pill-words) {
+  flex: none;
+}
+
+.pill-words {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  min-width: 0;
+  max-height: 36px;
+  overflow: hidden;
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.pill-words span {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .pill-spinner {
   width: 14px;
   height: 14px;

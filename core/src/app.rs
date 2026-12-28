@@ -1,7 +1,7 @@
 //! Application state, and what happens to a dictation: recorded, transcribed, written.
 //! `queue.rs` decides when.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::audio::{self, Recorder, Source, SAMPLE_RATE};
+use crate::audio::{self, Listeners, Recorder, Source, SAMPLE_RATE};
 use crate::cloud::Usage;
 use crate::engine::{self, Engine};
 use crate::history::{self, HistoryItem};
@@ -22,6 +22,7 @@ use crate::settings::Settings;
 use crate::spending::{self, Hour, Spending};
 use crate::{cloud, models, paste, rewrite, rpc, textproc};
 
+mod preview;
 mod queue;
 
 use queue::Flow;
@@ -176,6 +177,8 @@ pub struct App {
     /// The chosen microphone, once the person was told that it is not there.
     missing_mic: Mutex<Option<String>>,
     next_session: AtomicU64,
+    /// The model that was last too slow to show words early, and how many times in a row.
+    slow_previews: Mutex<(Option<String>, u32)>,
     deliver: Box<Deliver>,
     #[cfg(test)]
     pub fake_speech: Mutex<Option<FakeSpeech>>,
@@ -237,6 +240,7 @@ impl App {
             unwritten: Mutex::default(),
             missing_mic: Mutex::default(),
             next_session: AtomicU64::new(0),
+            slow_previews: Mutex::default(),
             deliver,
             #[cfg(test)]
             fake_speech: Mutex::default(),
@@ -327,7 +331,7 @@ impl App {
             return Err("Sayso is listening to you right now. Try again when you are done.".into());
         }
         let device = self.settings.lock().unwrap().input_device.clone();
-        let mut recorder = audio::start(Source::Microphone(device), None, || {})?;
+        let mut recorder = audio::start(Source::Microphone(device), Listeners::default(), || {})?;
         let missing = recorder.missing.take();
         std::thread::sleep(MICROPHONE_TEST);
         let recording = recorder.finish()?;
@@ -784,6 +788,16 @@ impl App {
         } else {
             (None, None)
         };
+        let (preview_tx, preview_rx) = if self.wants_preview() {
+            let (tx, rx) = mpsc::channel();
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
+        let listeners = Listeners {
+            live: live_tx,
+            preview: preview_tx,
+        };
         let source = match kind {
             Kind::Capture => Source::SystemAudio,
             _ => Source::Microphone(device),
@@ -795,11 +809,16 @@ impl App {
             // On a thread of its own, because the recording waits for this to return.
             std::thread::spawn(move || app.recording_ended(id));
         };
-        match audio::start(source, live_tx, on_end) {
+        match audio::start(source, listeners, on_end) {
             Ok(recorder) => {
                 let ended = recorder.stopping();
                 let cancelled = Arc::<AtomicBool>::default();
                 let stop_writing = cancelled.clone();
+                if let Some(rx) = preview_rx {
+                    let (app, ended) = (self.clone(), ended.clone());
+                    // Nobody waits for this one: it notices by itself that the recording ended.
+                    std::thread::spawn(move || app.preview(rx, &ended, &mut |words| app.show_words(id, words)));
+                }
                 let worker = live_rx.map(|rx| {
                     let app = self.clone();
                     std::thread::spawn(move || {

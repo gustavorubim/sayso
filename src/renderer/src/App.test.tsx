@@ -566,6 +566,16 @@ describe('settings', () => {
     await waitFor(() => expect(lastSave(core)?.launch_at_login).toBe(true))
   })
 
+  it('offers words while you speak only where there is an indicator to show them in', async () => {
+    const core = await start(withModel)
+    await open('Settings')
+    const words = /Show words while you speak/
+    fireEvent.click(await screen.findByRole('switch', { name: words }))
+    await waitFor(() => expect(lastSave(core)?.show_words).toBe(true))
+    fireEvent.click(screen.getByRole('switch', { name: /Show the listening indicator/ }))
+    await waitFor(() => expect(screen.queryByRole('switch', { name: words })).toBeNull())
+  })
+
   describe('shortcuts', () => {
     const card = (name: string): ReturnType<typeof within> => within(screen.getByRole('region', { name }))
     const record = async (name: string): Promise<void> => {

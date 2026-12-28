@@ -1,8 +1,6 @@
 //! Speaking and writing at the same time: while one dictation is recorded, the ones before it
 //! are transcribed and written on a thread of their own, always in the order they were spoken.
 
-use std::collections::VecDeque;
-
 use super::*;
 
 /// How many dictations may wait. Each can hold up to 15 minutes of audio in memory.
@@ -48,6 +46,11 @@ impl Flow {
     /// Dictations that are finished but not written yet.
     fn behind(&self) -> usize {
         self.waiting.len() + usize::from(self.writing.is_some())
+    }
+
+    /// Whether the speech model has something to write.
+    pub fn is_writing(&self) -> bool {
+        self.writing.is_some()
     }
 
     pub fn is_full(&self) -> bool {

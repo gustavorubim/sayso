@@ -654,3 +654,90 @@ fn a_busy_day_keeps_everything_in_order() {
         assert_eq!(app.unwritten(), None, "seed {seed}");
     }
 }
+
+// ---- words while speaking -------------------------------------------------------------------
+
+#[test]
+fn words_are_shown_only_for_the_recording_they_belong_to() {
+    let (app, _) = app_writing_to(&[]);
+    hears(&app, &[Ok("One."), Ok("Two.")]);
+    assert!(!app.show_words(0, "too early"));
+    record(&app);
+    let id = app.flow.lock().unwrap().recording.as_ref().unwrap().id;
+    assert!(app.show_words(id, "one"));
+    app.stop_recording(None);
+    assert!(!app.show_words(id, "one two"), "the recording is over");
+    record(&app);
+    assert!(!app.show_words(id, "one two"), "somebody is saying something else");
+    app.cancel();
+    assert!(!app.show_words(id + 1, "never mind"), "cancelled");
+}
+
+#[test]
+fn text_that_has_to_be_written_goes_before_words_that_are_only_shown() {
+    use preview::Reading;
+    let (app, target) = app_with_a_plain_key();
+    let speech = hears_when_told(&app);
+    let settings = Settings::default();
+    say(&app);
+    model_is_busy(&app);
+    record(&app);
+    assert!(matches!(app.read_early(&second_of_sound(), &settings), Reading::Busy));
+    speech.send("One.").unwrap();
+    eventually("the first is written", || target.lock().unwrap().received.len() == 1);
+    eventually("nothing is left to write", || stands(&app).1 == 0);
+    speech.send("two").unwrap();
+    assert!(matches!(app.read_early(&second_of_sound(), &settings), Reading::Text(text) if text == "two"));
+    // Somebody else has the model, as when a phrase is written in "as you speak" mode.
+    let engine = app.engine.lock().unwrap();
+    assert!(matches!(app.read_early(&second_of_sound(), &settings), Reading::Busy));
+    drop(engine);
+}
+
+#[test]
+fn words_that_cannot_be_shown_early_do_no_harm() {
+    let (app, target) = app_writing_to(&[]);
+    hears(&app, &[Err("The model broke."), Ok("Still here.")]);
+    let settings = Settings::default();
+    assert!(matches!(
+        app.read_early(&second_of_sound(), &settings),
+        preview::Reading::GiveUp
+    ));
+    // Without the model that finds the pauses there is nothing to show, and nothing to wait for.
+    let (tx, rx) = mpsc::channel();
+    tx.send(second_of_sound()).unwrap();
+    app.preview(rx, &NEVER, &mut |_| panic!("no words"));
+    assert_eq!(speak(&app), Ok(true));
+    assert_eq!(target.lock().unwrap().received, ["Still here. "]);
+}
+
+#[test]
+fn words_are_shown_only_when_asked_for_and_never_through_the_cloud() {
+    let (app, _) = app_writing_to(&[]);
+    let vad = models::vad_path(&app.models_dir());
+    std::fs::create_dir_all(vad.parent().unwrap()).unwrap();
+    std::fs::write(&vad, "").unwrap();
+    let wants = |change: &dyn Fn(&mut Settings)| {
+        let mut settings = Settings {
+            model_id: Some(models::CATALOG[0].id.into()),
+            show_words: true,
+            ..Settings::default()
+        };
+        change(&mut settings);
+        *app.settings.lock().unwrap() = settings;
+        app.wants_preview()
+    };
+    assert!(wants(&|_| {}));
+    assert!(!wants(&|s| s.show_words = false));
+    assert!(
+        !wants(&|s| s.show_overlay = false),
+        "there is no indicator to show them in"
+    );
+    assert!(!wants(&|s| s.model_id = None));
+    for model in cloud::CATALOG {
+        assert!(!wants(&|s| s.model_id = Some(model.id.into())), "{}", model.id);
+    }
+    std::fs::remove_file(vad).unwrap();
+    assert!(!wants(&|_| {}));
+    assert!(!Settings::default().show_words);
+}

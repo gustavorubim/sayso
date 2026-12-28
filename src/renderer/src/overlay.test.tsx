@@ -91,6 +91,29 @@ describe('listening indicator', () => {
     expect(new Set(heights)).toEqual(new Set(['12%']))
   })
 
+  it('shows the words so far, and only those of this recording', () => {
+    act(() => core.emit('status', { phase: 'idle' }))
+    act(() => core.emit('status', { phase: 'recording' }))
+    act(() => core.emit('words', 'One two'))
+    act(() => core.emit('words', 'One, two, three'))
+    expect(text()).toBe('One, two, three')
+    expect(document.querySelector('.pill-words')!.getAttribute('aria-hidden')).toBe('true')
+
+    // An earlier dictation was written in the meantime.
+    act(() => core.emit('status', { phase: 'recording', waiting: 1 }))
+    expect(text()).toBe('One, two, three1 to write')
+
+    act(() => core.emit('status', { phase: 'transcribing' }))
+    expect(text()).toBe('Writing')
+    act(() => core.emit('words', 'too late'))
+    expect(text()).toBe('Writing')
+
+    act(() => core.emit('status', { phase: 'recording' }))
+    expect(text()).toBe('Listening')
+    act(() => core.emit('words', 'Four'))
+    expect(text()).toBe('Four')
+  })
+
   it('is empty when idle', () => {
     act(() => core.emit('status', { phase: 'idle' }))
     expect(text()).toBe('')

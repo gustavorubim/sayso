@@ -114,7 +114,7 @@ Two more shortcuts are there if you want them. Set them under **Settings**:
   it: open the window to copy the text or try the recording again.
 - **History.** The last 300 dictations, searchable, stored locally. Can be turned off.
 - **Listening indicator.** A small pill at the bottom of the screen shows your voice level and when text is being
-  written. It never takes keyboard focus.
+  written, and if you like, your words as you say them. It never takes keyboard focus.
 - **Long recordings.** Dictate for up to 15 minutes at a time, or 4 hours when writing as you speak or capturing
   computer audio. At the limit Sayso writes what it has and says so.
 - **Fast, and stays fast.** Recognition typically takes a fraction of a second, and Sayso asks the system to keep
@@ -231,6 +231,11 @@ you speak, pick a microphone, and have Sayso start when you log in.
 ![More settings: computer audio, microphone, output and the listening indicator](images/settings.png)
 
 **Test the microphone** listens for four seconds and tells you whether you are too quiet, too loud or just right.
+
+**Show words while you speak** puts what Sayso has understood so far into the indicator. The words can still change:
+what gets written is worked out once you stop, as always. It is off at first, because it keeps the processor busier. It
+needs a speech model on this computer that is quick enough, such as Parakeet Ultra; a slower one says so and stops.
+Cloud models never do this, since it would send and bill your recording many times over.
 
 **Deliver text by** changes what the two Paste shortcuts and computer audio do: paste, insert the text as typed
 characters, or only copy it so you can paste it yourself. The two Type shortcuts always type.
