@@ -554,6 +554,40 @@ mod tests {
         assert_eq!(is_called(card, "HDA Intel PCH"), cfg!(target_os = "linux"));
     }
 
+    /// Both sides of a call at once, on the real devices. Nothing is kept or written down.
+    #[test]
+    #[ignore = "needs a microphone and speakers: cargo test real_devices -- --ignored --nocapture"]
+    fn real_devices_record_side_by_side() {
+        let microphones = input_devices();
+        let name = name_of(&cpal::default_host().default_input_device().unwrap()).unwrap();
+        assert!(microphones.contains(&name), "the default one is not in the list");
+        let open = |source| {
+            let (live, sound) = mpsc::channel();
+            let listeners = Listeners {
+                live: Some(live),
+                in_background: true,
+                ..Listeners::default()
+            };
+            let before = Instant::now();
+            let recorder = start(source, listeners, || {}).unwrap();
+            assert_eq!(recorder.missing, None);
+            eprintln!("opened in {} ms", before.elapsed().as_millis());
+            (recorder, sound)
+        };
+        // By its name, as when somebody has chosen one.
+        let (you, your_sound) = open(Source::Microphone(Some(name)));
+        let (others, their_sound) = open(Source::SystemAudio);
+        std::thread::sleep(Duration::from_secs(5));
+        you.stop();
+        others.stop();
+        for (recorder, sound) in [(you, your_sound), (others, their_sound)] {
+            assert_eq!(recorder.finish().unwrap().ended, None);
+            let seconds = sound.iter().map(|s| s.len()).sum::<usize>() as f64 / SAMPLE_RATE as f64;
+            eprintln!("{seconds:.2} s of sound");
+            assert!((4.4..6.5).contains(&seconds));
+        }
+    }
+
     #[test]
     fn listening_along_takes_nothing_away_from_the_recording() {
         let (mut recording, mut copied) = (Vec::new(), 0);
