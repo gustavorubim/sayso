@@ -3,7 +3,30 @@
 Notable changes to Sayso. The format follows [Keep a Changelog](https://keepachangelog.com), and versions
 follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 1.0.0
+
+### Added
+
+- Transcripts: have an audio or video file written down, with the time of each phrase. Copy the text, or save it with
+  times or as subtitles
+- Write down a call, both sides of it: what you say and what the others say, each with a name and a time. Use headphones
+  for the best result
+- Computer audio on macOS 14.6 and newer
+
+### Fixed
+
+- Computer audio is written when the sound stops, not only when it starts again
+- On Linux, the list of microphones no longer depends on opening each of them
+
+## 0.9.0
+
+### Added
+
+- See your words while you speak: an option in Settings shows them in the listening indicator, a second or so behind
+  you. It works with the model you already have
+
+
+## 0.8.0
 
 ### Added
 
@@ -11,13 +34,6 @@ follow [Semantic Versioning](https://semver.org).
   written in the order you said it
 - A shortcut to cancel a dictation, while you speak or before it is written
 - A shortcut to write the last dictation again
-- Transcripts: have an audio or video file written down, with the time of each phrase. Copy the text, or save it with
-  times or as subtitles
-- Write down a call, both sides of it: what you say and what the others say, each with a name and a time. Use headphones
-  for the best result
-- Computer audio on macOS 14.6 and newer
-- See your words while you speak: an option in Settings shows them in the listening indicator, a second or so behind
-  you. It works with the model you already have
 - Rewrite styles: have your words written as an email, a chat message or notes
 - A microphone test in Settings that says whether you are too quiet, too loud or just right
 - Fix a wrong word straight from History, and save the dictionary to a file or add words from one
@@ -29,8 +45,6 @@ follow [Semantic Versioning](https://semver.org).
 
 ### Fixed
 
-- Computer audio is written when the sound stops, not only when it starts again
-- On Linux, the list of microphones no longer depends on opening each of them
 - One unreadable entry in the record of cloud costs no longer empties the whole record
 - Update checks while offline leave one line in the log file instead of a page
 
