@@ -101,6 +101,18 @@ mod tests {
     }
 
     #[test]
+    fn one_unreadable_hour_does_not_cost_the_others() {
+        let path = crate::test_support::temp_dir("spending").join("spending.json");
+        let good = r#"{"hour":1,"transcribe":0.5,"rewrite":0.0,"seconds":9.0,"requests":1}"#;
+        std::fs::write(&path, format!(r#"[{good},{{"hour":"two"}},{good}]"#)).unwrap();
+        assert_eq!(load(&path).len(), 2);
+        // Something that is no list at all is kept under another name, not overwritten.
+        std::fs::write(&path, "{}").unwrap();
+        assert!(load(&path).is_empty());
+        assert!(crate::settings::damaged_path(&path).is_file());
+    }
+
+    #[test]
     fn costs_in_the_same_hour_are_added_up() {
         let mut hours = Vec::new();
         record(&mut hours, 100, usage(0.01, 30.0), false);
