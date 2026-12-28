@@ -57,6 +57,9 @@ Variations on this path:
   window in front before each character and stops when that changes. The rest is kept (see below).
 - **Computer audio.** This shortcut records the default output device (a WASAPI loopback on Windows)
   through the same live path. Audio is streamed to the worker and dropped, so memory stays flat on long calls.
+- **Files.** `decode.rs` reads audio and video files piece by piece, on a thread that survives a broken file.
+  `app/transcribing.rs` cuts the sound at the pauses and transcribes phrase by phrase. It waits whenever a dictation
+  needs the model. `transcripts.rs` keeps the result.
 - **Words while you speak.** `app/preview.rs` listens along on a copy of the sound and has the chosen model read the
   unfinished phrase again and again. Its words only reach the indicator, never the text that is written, and anything
   that has to be written goes first. A dedicated streaming model was measured and made twice as many mistakes in
@@ -113,6 +116,7 @@ Everything lives in Electron's per-user data folder (`%APPDATA%/sayso`,
 | `settings.json` | All settings, including dictionary replacements |
 | `settings.backup.json` | A copy of the settings as last saved |
 | `history.json` | The last 300 dictations |
+| `transcripts/<id>.json` | One transcript each, kept until deleted |
 | `spending.json` | What cloud models and rewriting cost, per hour, for about a year |
 | `*.damaged.json` | A file that could not be read, set aside instead of overwritten |
 | `logs/sayso.log` | Errors, up to about 1 MB, and the file before it as `sayso.old.log` |

@@ -3,6 +3,13 @@
 Notable changes to Sayso. The format follows [Keep a Changelog](https://keepachangelog.com), and versions
 follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- Transcripts: have an audio or video file written down, with the time of each phrase. Copy the text, or save it with
+  times or as subtitles
+
 ## 0.9.0
 
 ### Added

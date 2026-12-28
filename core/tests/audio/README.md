@@ -5,6 +5,7 @@ the packaged-app smoke test. Each `.wav` (16 kHz, mono, 16-bit) has a `.txt` bes
 
 - `clips/` — twelve recordings of four to eight seconds, the length of an ordinary dictation
 - `short/` — eight recordings of two to three seconds
+- `formats/` — `short/short-01.wav` again, in the kinds of files people have; `opus.ogg` is one Sayso cannot read
 
 ## Source and licence
 

@@ -121,6 +121,18 @@ Two more shortcuts are there if you want them. Set them under **Settings**:
   it that way while other programs are busy. See [Performance](#performance).
 - **Lives in the tray**, optionally starting at login, and tells you when an update is ready.
 
+## Transcripts
+
+Open **Transcripts** and choose a recording: an interview, a lecture, a voice memo, or a video. Sayso writes down what is
+said, with the time of each phrase, and you can watch the lines appear. It uses the model you chose under **Speech
+models**; with Parakeet Ultra, an hour of speech takes a few minutes on a recent computer.
+
+- Keep dictating meanwhile. What you say goes first, and the file waits.
+- **Copy the text**, **Save with times**, or **Save as subtitles** (`.srt`), which video players and editors can open.
+- MP3, M4A, WAV, FLAC, OGG, MP4, MOV, MKV and WebM files work. Opus sound, which many voice messages use, does not yet.
+- Transcripts stay on this computer until you delete them, also when history is turned off.
+- With a cloud model the whole recording is sent and billed; the page says so before you choose a file.
+
 ## Speech models
 
 | Model | Languages | Download | Good for |
@@ -399,4 +411,5 @@ would need full-precision models several times the size. It may return if there 
 
 ## License
 
-[MIT](../LICENSE). Speech models are licensed separately by their authors.
+[MIT](../LICENSE). Speech models are licensed separately by their authors. Audio files are read with
+[Symphonia](https://github.com/pdeljanov/Symphonia), used unchanged under the Mozilla Public License 2.0.

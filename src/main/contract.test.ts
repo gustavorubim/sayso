@@ -74,7 +74,13 @@ describe('protocol types', () => {
   it('methods that start a recording or read files stay out of reach of the interface', () => {
     const main = readFileSync('src/main/index.ts', 'utf8')
     const allowed = main.match(/const RENDERER_METHODS = new Set\(\[([\s\S]*?)\]\)/)?.[1] ?? ''
-    for (const method of ['toggle_recording', 'toggle_capture', 'transcribe_file', 'set_api_key']) {
+    for (const method of [
+      'toggle_recording',
+      'toggle_capture',
+      'transcribe_file',
+      'start_file_transcript',
+      'set_api_key'
+    ]) {
       expect(allowed, `${method} must not be callable from the interface`).not.toContain(`'${method}'`)
     }
   })

@@ -163,8 +163,51 @@ export interface CoreEvents {
   'spending-changed': null
   'problems-changed': Problems
   'unwritten-changed': null
+  'transcripts-changed': null
+  'transcript-progress': TranscriptProgress
   engine: 'loading' | 'ready' | 'failed'
   'core-exit': string
+}
+
+export interface TranscriptLine {
+  /** When it was said, in seconds from the start. */
+  at: number
+  until: number
+  text: string
+}
+
+export interface Transcript {
+  /** Milliseconds since the Unix epoch; doubles as the date. */
+  id: number
+  title: string
+  model: string
+  seconds: number
+  lines: TranscriptLine[]
+  /** Whether it was heard to the end. */
+  complete: boolean
+  note?: string
+  cost: number
+}
+
+export interface TranscriptSummary {
+  id: number
+  title: string
+  model: string
+  seconds: number
+  words: number
+  complete: boolean
+  running: boolean
+  note: string | null
+  cost: number
+}
+
+export interface TranscriptProgress {
+  id: number
+  seconds: number
+  total: number | null
+  /** A new line, and which one it is. */
+  line?: TranscriptLine
+  index?: number
 }
 
 export interface MicrophoneTest {
@@ -200,6 +243,12 @@ export interface CoreMethods {
   rewrite_text: { params: { text: string }; result: string }
   toggle_recording: { params: void; result: null }
   toggle_capture: { params: void; result: null }
+  list_transcripts: { params: void; result: TranscriptSummary[] }
+  get_transcript: { params: { id: number }; result: Transcript }
+  delete_transcript: { params: { id: number }; result: null }
+  /** Stops the one being made. What there is of it stays. */
+  stop_transcript: { params: void; result: null }
+  start_file_transcript: { params: { path: string }; result: number }
   copy_text: { params: { text: string }; result: null }
   get_spending: { params: void; result: Spending }
   get_account_usage: { params: void; result: AccountUsage }
@@ -226,6 +275,8 @@ export interface SttApi {
   hasRewriteKey(): Promise<boolean>
   /** Stores the OpenRouter API key, or removes it when empty. */
   setRewriteKey(key: string): Promise<{ persisted: boolean }>
+  /** Asks which audio file to transcribe and starts. Answers with the transcript's id, or null. */
+  transcribeFile(): Promise<number | null>
   openExternal(url: string): void
   /** Opens the folder with the log file. */
   showLog(): void

@@ -41,6 +41,7 @@ Local recognition needs no account or subscription. Sayso can also use your own 
 - Add custom dictionary entries, filler removal, and spoken line breaks.
 - Search dictation history (stored locally and optional) and recover text if delivery fails.
 - Transcribe computer audio on supported platforms.
+- Turn audio and video files into transcripts with times, or into subtitles.
 - Optional cloud speech and rewrite with per-session usage/cost reporting.
 
 <p align="center"><img src="docs/images/indicator.png" width="380" alt="Listening indicator with bars following your voice"></p>
@@ -74,4 +75,5 @@ Before opening a pull request, run `npm run check` and `npm run core:test`. See 
 
 ## License
 
-[MIT](LICENSE). Speech models are licensed separately by their authors.
+[MIT](LICENSE). Speech models are licensed separately by their authors. Audio files are read with
+[Symphonia](https://github.com/pdeljanov/Symphonia), used unchanged under the Mozilla Public License 2.0.

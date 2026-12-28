@@ -741,3 +741,164 @@ fn words_are_shown_only_when_asked_for_and_never_through_the_cloud() {
     assert!(!wants(&|_| {}));
     assert!(!Settings::default().show_words);
 }
+
+// ---- transcripts ----------------------------------------------------------------------------
+
+use transcribing::{Phrase, Scribe};
+
+/// Says something every two seconds, until told that nobody listens.
+fn talks(times: usize) -> impl FnOnce(&mut Scribe) -> Option<String> + Send + 'static {
+    move |scribe| {
+        for i in 0..times {
+            let samples = &second_of_sound();
+            let at = i as f64 * 2.0;
+            if !scribe.write(&Phrase { at, samples }) || !scribe.heard(at + 2.0) {
+                break;
+            }
+        }
+        None
+    }
+}
+
+fn is_done(app: &App) {
+    eventually("the transcript is done", || app.making.lock().unwrap().is_none());
+}
+
+fn lines(app: &App, id: u64) -> Vec<String> {
+    let transcript = app.transcript(id).unwrap();
+    transcript.lines.into_iter().map(|line| line.text).collect()
+}
+
+#[test]
+fn a_transcript_is_written_down_with_times_and_nowhere_else() {
+    let (app, target) = app_writing_to(&[]);
+    hears(&app, &[Ok("Hello."), Ok(" "), Ok("Next, new line, please.")]);
+    app.settings.lock().unwrap().voice_commands = true;
+    let id = app.make_transcript("a.mp3".into(), Some(6.0), talks(3)).unwrap();
+    is_done(&app);
+    let transcript = app.transcript(id).unwrap();
+    let said: Vec<_> = transcript
+        .lines
+        .iter()
+        .map(|l| (l.at, l.until, l.text.as_str()))
+        .collect();
+    assert_eq!(said, [(0.0, 1.0, "Hello."), (4.0, 5.0, "Next, new line, please.")]);
+    assert!(transcript.complete && transcript.note.is_none());
+    assert_eq!((transcript.title.as_str(), transcript.seconds), ("a.mp3", 6.0));
+    assert!(target.lock().unwrap().received.is_empty() && history(&app).is_empty());
+    let list = app.list_transcripts();
+    assert_eq!((list.len(), list[0].words, list[0].running), (1, 5, false));
+    app.delete_transcript(id).unwrap();
+    assert!(app.list_transcripts().is_empty() && app.transcript(id).is_err());
+}
+
+#[test]
+fn a_transcript_that_fails_half_way_keeps_what_it_has() {
+    let (app, _) = app_writing_to(&[]);
+    hears(&app, &[Ok("One."), Err("No connection.")]); // asking again would panic
+    let id = app.make_transcript("a.mp3".into(), None, talks(5)).unwrap();
+    is_done(&app);
+    let transcript = app.transcript(id).unwrap();
+    assert_eq!(lines(&app, id), ["One."]);
+    assert!(!transcript.complete);
+    assert_eq!(transcript.note.as_deref(), Some("No connection."));
+    assert_eq!(app.unwritten(), None, "nothing somebody dictated is missing");
+
+    // The same when the file is broken, or nobody speaks in it.
+    hears(&app, &[]);
+    let note = |listen: fn(&mut Scribe) -> Option<String>| {
+        let id = app.make_transcript("b.mp3".into(), None, listen).unwrap();
+        is_done(&app);
+        let transcript = app.transcript(id).unwrap();
+        (transcript.complete, transcript.note.unwrap())
+    };
+    assert_eq!(note(|_| Some("Damaged.".into())), (false, "Damaged.".into()));
+    assert_eq!(
+        note(|_| None),
+        (true, "Nobody seems to speak in this recording.".into())
+    );
+}
+
+#[test]
+fn a_transcript_can_be_watched_and_stopped() {
+    let (app, _) = app_writing_to(&[]);
+    let speech = hears_when_told(&app);
+    let id = app.make_transcript("a.mp3".into(), None, talks(100)).unwrap();
+    speech.send("One.").unwrap();
+    eventually("the first line is there", || lines(&app, id) == ["One."]);
+    let list = app.list_transcripts();
+    assert_eq!((list.len(), list[0].id, list[0].running), (1, id, true));
+    assert!(
+        app.make_transcript("b.mp3".into(), None, talks(1)).is_err(),
+        "one at a time"
+    );
+    assert!(app.delete_transcript(id).is_err());
+    model_is_busy(&app);
+    app.stop_transcript();
+    speech.send("Two.").unwrap(); // was already being heard
+    is_done(&app);
+    let transcript = app.transcript(id).unwrap();
+    assert_eq!(lines(&app, id), ["One.", "Two."]);
+    assert!(!transcript.complete && transcript.note.unwrap().contains("stopped"));
+    app.stop_transcript(); // nothing to stop
+    hears(&app, &[Ok("Again.")]);
+    let next = app.make_transcript("b.mp3".into(), None, talks(1)).unwrap();
+    is_done(&app);
+    assert_eq!(lines(&app, next), ["Again."]);
+}
+
+#[test]
+fn dictation_goes_before_a_transcript() {
+    let (app, target) = app_with_a_plain_key();
+    let speech = hears_when_told(&app);
+    let id = app.make_transcript("a.mp3".into(), None, talks(3)).unwrap();
+    model_is_busy(&app);
+    say(&app);
+    speech.send("From the file.").unwrap();
+    // The next answer goes to the person, not to the next phrase of the file.
+    speech.send("From me.").unwrap();
+    eventually("the dictation is written", || {
+        target.lock().unwrap().received == ["From me. "]
+    });
+    speech.send("File again.").unwrap();
+    speech.send("The end.").unwrap();
+    is_done(&app);
+    assert_eq!(lines(&app, id), ["From the file.", "File again.", "The end."]);
+}
+
+#[test]
+fn what_was_heard_survives_a_crash() {
+    let (app, _) = app_writing_to(&[]);
+    let speech = hears_when_told(&app);
+    let (go, wait) = mpsc::channel::<()>();
+    let id = app
+        .make_transcript("a.mp3".into(), None, move |scribe| {
+            let samples = &second_of_sound();
+            scribe.write(&Phrase { at: 0.0, samples });
+            scribe.save(); // as every ten seconds
+            let _ = wait.recv();
+            None
+        })
+        .unwrap();
+    speech.send("One.").unwrap();
+    let saved = || app.transcripts.load(id).is_some_and(|t| t.lines.len() == 1);
+    eventually("it is saved meanwhile", saved);
+    // Another engine on the same folder, as after a restart.
+    let next = App::new(app.data_dir.clone(), hotkeys(|_, _| Ok(())));
+    let list = next.list_transcripts();
+    assert_eq!((list.len(), list[0].running, list[0].complete), (1, false, false));
+    drop(go);
+    is_done(&app);
+}
+
+#[test]
+fn a_file_is_only_transcribed_when_it_can_be() {
+    let (app, _) = app_writing_to(&[]);
+    let refused = |path: &str| app.start_file_transcript(path).unwrap_err();
+    assert!(refused("a.mp3").contains("speech model"));
+    app.settings.lock().unwrap().model_id = Some(cloud::CATALOG[0].id.into());
+    assert!(refused("a.mp3").contains("API key"));
+    app.set_api_key(Some("test".into()));
+    assert!(refused("a.mp3").contains("voice-activity"));
+    assert!(app.list_transcripts().is_empty(), "nothing is left behind");
+}

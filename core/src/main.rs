@@ -10,6 +10,7 @@ mod audio;
 mod audio_tests;
 mod bench;
 mod cloud;
+mod decode;
 mod download;
 mod engine;
 mod history;
@@ -31,6 +32,7 @@ mod stress_tests;
 #[cfg(test)]
 mod test_support;
 mod textproc;
+mod transcripts;
 #[cfg(test)]
 mod upgrade_tests;
 

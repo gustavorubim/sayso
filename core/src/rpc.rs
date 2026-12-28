@@ -74,8 +74,11 @@ pub fn serve(app: Arc<App>) {
 const SLOW: &[&str] = &[
     "get_account_usage",
     "list_rewrite_models",
+    "get_transcript",
+    "list_transcripts",
     "retry_unwritten",
     "rewrite_text",
+    "start_file_transcript",
     "test_microphone",
     "transcribe_file",
 ];
@@ -97,6 +100,11 @@ fn str_param(params: &Value, key: &str) -> Result<String, String> {
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| format!("missing parameter: {key}"))
+}
+
+fn id_param(params: &Value) -> Result<u64, String> {
+    let id = params.get("id").and_then(Value::as_u64);
+    id.ok_or_else(|| "missing parameter: id".into())
 }
 
 fn to_value(v: impl Serialize) -> Result<Value, String> {
@@ -149,13 +157,20 @@ pub(crate) fn dispatch(app: &Arc<App>, method: &str, params: Value) -> Result<Va
         "test_microphone" => to_value(app.test_microphone()?),
         "get_history" => to_value(app.history.lock().unwrap().clone()),
         "delete_history_item" => {
-            let id = params
-                .get("id")
-                .and_then(Value::as_u64)
-                .ok_or("missing parameter: id")?;
-            app.delete_history_item(id);
+            app.delete_history_item(id_param(&params)?);
             Ok(Value::Null)
         }
+        "list_transcripts" => to_value(app.list_transcripts()),
+        "get_transcript" => to_value(app.transcript(id_param(&params)?)?),
+        "delete_transcript" => {
+            app.delete_transcript(id_param(&params)?)?;
+            Ok(Value::Null)
+        }
+        "stop_transcript" => {
+            app.stop_transcript();
+            Ok(Value::Null)
+        }
+        "start_file_transcript" => to_value(app.start_file_transcript(&str_param(&params, "path")?)?),
         "clear_history" => {
             app.clear_history();
             Ok(Value::Null)

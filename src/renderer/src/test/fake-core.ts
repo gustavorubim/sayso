@@ -11,6 +11,7 @@ import type {
   Settings,
   Spending,
   SttApi,
+  Transcript,
   Unwritten,
   UpdateState
 } from '../../../shared/types'
@@ -116,6 +117,11 @@ export interface FakeCore {
   microphone: MicrophoneTest | string
   /** What trying again answers, or the error it fails with. */
   retry: Unwritten | string | null
+  transcripts: Transcript[]
+  /** The transcript that is being made. */
+  making: number | null
+  /** What choosing a file answers, or the error it fails with. */
+  chosen: number | string | null
   shownLog: number
   /** Makes the next `save_settings` fail with this message. */
   failNextSave: string | null
@@ -159,6 +165,9 @@ export function fakeCore(initial: Initial = {}): FakeCore {
     unwritten: initial.unwritten ?? null,
     microphone: { heard: 'good', missing: null },
     retry: null,
+    transcripts: [],
+    making: null,
+    chosen: null,
     shownLog: 0,
     failNextSave: null,
     opened: [],
@@ -195,6 +204,19 @@ export function fakeCore(initial: Initial = {}): FakeCore {
             core.unwritten = core.retry
             core.emit('unwritten-changed', null)
             return core.unwritten
+          case 'list_transcripts':
+            return core.transcripts.map(({ lines, note, ...t }) => ({
+              ...t,
+              note: note ?? null,
+              running: t.id === core.making,
+              words: lines.flatMap((l) => l.text.split(' ')).length
+            }))
+          case 'get_transcript':
+            return structuredClone(core.transcripts.find((t) => t.id === (params as { id: number }).id))
+          case 'delete_transcript':
+            core.transcripts = core.transcripts.filter((t) => t.id !== (params as { id: number }).id)
+            core.emit('transcripts-changed', null)
+            return null
           case 'discard_unwritten':
             core.unwritten = null
             core.emit('unwritten-changed', null)
@@ -258,6 +280,10 @@ export function fakeCore(initial: Initial = {}): FakeCore {
         core.hasKey = key.trim().length > 0
         core.models = core.models.map((m) => (m.cloud ? { ...m, installed: core.hasKey } : m))
         return { persisted: true }
+      },
+      transcribeFile: async () => {
+        if (typeof core.chosen === 'string') throw new Error(core.chosen)
+        return core.chosen
       },
       openExternal: (url: string) => {
         core.opened.push(url)

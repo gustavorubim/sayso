@@ -9,6 +9,7 @@ import {
   Notification,
   Tray,
   app,
+  dialog,
   ipcMain,
   nativeImage,
   screen,
@@ -58,6 +59,9 @@ function fromApp(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
 // The only core methods the interface may call. Everything else the core can do (start a
 // recording, read a file from disk, receive the API key) is reachable from the main process
 // only, so a page that somehow ran foreign script could not use it.
+/** What the engine can take the sound out of (core/src/decode.rs). */
+const MEDIA_FILES = 'mp3 m4a m4b aac wav flac ogg oga aif aiff caf mp4 m4v mov mkv webm'.split(' ')
+
 const RENDERER_METHODS = new Set([
   'get_settings',
   'save_settings',
@@ -76,6 +80,10 @@ const RENDERER_METHODS = new Set([
   'test_microphone',
   'get_history',
   'delete_history_item',
+  'list_transcripts',
+  'get_transcript',
+  'delete_transcript',
+  'stop_transcript',
   'clear_history',
   'copy_text',
   'list_rewrite_models',
@@ -367,6 +375,19 @@ if (!app.requestSingleInstanceLock()) {
       return result
     })
     ipcMain.handle('app:info', (): AppInfo => ({ version: app.getVersion(), platform: process.platform }))
+    // The interface never names a file itself: it can only ask, and the person chooses.
+    ipcMain.handle('app:transcribe-file', async (e) => {
+      if (!fromApp(e) || !mainWindow) return null
+      const { filePaths } = await dialog.showOpenDialog(mainWindow, {
+        title: 'Choose an audio or video file',
+        properties: ['openFile'],
+        filters: [
+          { name: 'Audio and video', extensions: MEDIA_FILES },
+          { name: 'All files', extensions: ['*'] }
+        ]
+      })
+      return filePaths[0] ? core.call<number>('start_file_transcript', { path: filePaths[0] }) : null
+    })
     ipcMain.on('app:open-external', (e, url: string) => {
       if (fromApp(e)) openExternal(url)
     })
