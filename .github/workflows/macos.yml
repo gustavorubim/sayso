@@ -1,0 +1,53 @@
+name: macOS
+
+# The core tests and the packaged-app test on a Mac. They are not part of CI because GitHub is
+# often out of Macs: a job that never got one looks just like a failed test. When that happens,
+# retry-macos.yml starts this again later. A release runs the same tests and does wait for them.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE']
+  schedule:
+    - cron: '30 5 * * 6' # Saturdays, 05:30 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  core:
+    name: Core (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/prepare
+        with:
+          rust-components: clippy
+          rust-cache: debug
+      - name: Lint
+        run: cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --manifest-path core/Cargo.toml
+
+  smoke:
+    name: Packaged app (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/prepare
+        with:
+          rust-cache: release
+          node: 'true'
+      - name: Build the unpacked app
+        run: npm run pack:dir
+      - uses: ./.github/actions/test-packaged-app

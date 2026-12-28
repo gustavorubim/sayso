@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { type BrowserWindow, app, nativeImage, screen } from 'electron'
 import type { ModelInfo, Settings, Status } from '../shared/types'
 import type { Core } from './core'
@@ -157,6 +158,13 @@ export async function runSmokeTest({ core, mainWindow, overlay, iconPaths }: Con
       }
     ],
     [
+      'the log file is written',
+      async () => {
+        const path = join(app.getPath('userData'), 'logs', 'sayso.log')
+        return (existsSync(path) && readFileSync(path, 'utf8').includes('started on')) || `nothing useful in ${path}`
+      }
+    ],
+    [
       'the interface cannot start a recording',
       () => waitFor(mainWindow, "window.stt.call('toggle_recording').then(() => false, () => true)", 5_000)
     ],
@@ -167,7 +175,15 @@ export async function runSmokeTest({ core, mainWindow, overlay, iconPaths }: Con
       async () => {
         const before = await core.call<Settings>('get_settings')
         const restarted = new Promise<void>((resolve) => core.once('started', () => resolve()))
+        // In the middle of a dictation, when it matters that the person is told.
+        core.emit('event', 'status', { phase: 'recording' } satisfies Status)
         core.crashForTest()
+        const told = await waitFor(
+          overlay,
+          "document.querySelector('.pill')?.textContent.startsWith('Sayso had to restart')",
+          5_000
+        )
+        if (!told) return 'the indicator did not say that the engine stopped'
         const inTime = await Promise.race([
           restarted.then(() => true),
           new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 15_000))

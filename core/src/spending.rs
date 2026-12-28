@@ -37,8 +37,11 @@ pub struct Spending {
 pub fn load(path: &Path) -> Vec<Hour> {
     match read_json(path) {
         Saved::Missing => Vec::new(),
-        Saved::Value(saved) => serde_json::from_value(saved).unwrap_or_default(),
-        Saved::Damaged => {
+        Saved::Value(serde_json::Value::Array(hours)) => hours
+            .into_iter()
+            .filter_map(|hour| serde_json::from_value(hour).ok())
+            .collect(),
+        _ => {
             set_aside(path);
             Vec::new()
         }

@@ -1,0 +1,25 @@
+{
+  "shortcut": "Ctrl+Alt+KeyD",
+  "mode": "toggle",
+  "model_id": "whisper-small",
+  "language": "pt",
+  "input_device": "USB Microphone",
+  "output": "copy",
+  "restore_clipboard": false,
+  "show_overlay": false,
+  "launch_at_login": true,
+  "remove_fillers": true,
+  "voice_commands": false,
+  "trailing_space": false,
+  "save_history": false,
+  "replacements": [
+    {
+      "from": "say so",
+      "to": "Sayso"
+    },
+    {
+      "from": "my address",
+      "to": "1 Example Street\nSpringfield"
+    }
+  ]
+}
