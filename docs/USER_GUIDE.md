@@ -65,8 +65,8 @@ which fixes typos and removes false starts. For example:
 >
 > **It writes something like:** Could we meet on Thursday instead, if that works for everyone?
 
-That takes a moment longer and needs your own OpenRouter key. See
-[Rewrite with a language model](#rewrite-with-a-language-model).
+That takes a moment longer and needs your own OpenRouter key. You can also have it written as an email, a chat message
+or notes. See [Rewrite with a language model](#rewrite-with-a-language-model).
 
 ### Hold or press?
 
@@ -106,7 +106,7 @@ Two more shortcuts are there if you want them. Set them under **Settings**:
 - **Computer audio.** An optional shortcut that writes down what you hear through your speakers or
   headphones — the other side of a call, a video, a podcast — at the cursor, as it is said.
 - **Dictionary.** Fix names and jargon the model gets wrong, or define spoken shortcuts ("my address") that expand
-  into longer text.
+  into longer text. Fix a word straight from History, and share the list as a file that any spreadsheet can open.
 - **Spoken line breaks.** Pause and say "new line" or "new paragraph". In the middle of a sentence, as in "a new line
   of products", the words are simply written.
 - **Filler removal.** Optionally drop "um" and "uh".
@@ -214,6 +214,9 @@ it (`Ctrl+Shift+Alt+Space` by default, `⌥⇧ Space` on macOS), the other types
 
 - You bring your own OpenRouter API key. It is stored encrypted by your operating system and is billed to your account.
 - Pick any OpenRouter model and edit the instructions it follows ("use British spelling", "keep it casual").
+- **Style** decides what the result looks like: as you said it, an email, a chat message, or notes with one point per
+  line. New lines are added only when the text is pasted or copied. When it is typed, a new line is the Enter key, which
+  sends the message in many apps, so email and notes stay in one paragraph there.
 - Only the transcribed text is sent, only when you use a rewrite shortcut. Audio is sent only if you also pick a
   cloud speech model.
 - If the rewrite fails, your words are written as spoken, so nothing is lost.
@@ -226,6 +229,8 @@ Besides the [four shortcuts](#paste-type-and-rewrite), you can choose whether te
 you speak, pick a microphone, and have Sayso start when you log in.
 
 ![More settings: computer audio, microphone, output and the listening indicator](images/settings.png)
+
+**Test the microphone** listens for four seconds and tells you whether you are too quiet, too loud or just right.
 
 **Deliver text by** changes what the two Paste shortcuts and computer audio do: paste, insert the text as typed
 characters, or only copy it so you can paste it yourself. The two Type shortcuts always type.

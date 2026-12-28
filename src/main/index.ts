@@ -73,6 +73,7 @@ const RENDERER_METHODS = new Set([
   'cancel_download',
   'delete_model',
   'list_input_devices',
+  'test_microphone',
   'get_history',
   'delete_history_item',
   'clear_history',

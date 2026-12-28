@@ -36,6 +36,8 @@ export interface Settings {
   typing_rewrite_mode: 'hold' | 'toggle'
   rewrite_model: string
   rewrite_prompt: string
+  /** What the result should look like, on top of the instructions. */
+  rewrite_style: 'plain' | 'email' | 'chat' | 'notes'
   capture_enabled: boolean
   capture_shortcut: string
   /** Throws away the dictation being recorded or written. Empty when not set. */
@@ -161,6 +163,13 @@ export interface CoreEvents {
   'core-exit': string
 }
 
+export interface MicrophoneTest {
+  /** How well speech came through. `loud`: so loud that it is distorted. */
+  heard: 'good' | 'quiet' | 'loud' | 'silent'
+  /** The chosen microphone, if it was not there and the default one was tested instead. */
+  missing: string | null
+}
+
 export interface CoreMethods {
   get_settings: { params: void; result: Settings }
   save_settings: { params: Settings; result: Settings }
@@ -177,6 +186,8 @@ export interface CoreMethods {
   cancel_download: { params: { id: string }; result: null }
   delete_model: { params: { id: string }; result: null }
   list_input_devices: { params: void; result: string[] }
+  /** Listens for a few seconds. Neither sound nor words come back, only how loud it was. */
+  test_microphone: { params: void; result: MicrophoneTest }
   get_history: { params: void; result: HistoryItem[] }
   delete_history_item: { params: { id: number }; result: null }
   clear_history: { params: void; result: null }

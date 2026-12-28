@@ -93,6 +93,38 @@ export async function runSmokeTest({ core, mainWindow, overlay, iconPaths }: Con
         )
     ],
     [
+      'the dictionary can be saved to a file',
+      async () => {
+        const settings = await core.call<Settings>('get_settings')
+        const replacements = [{ from: 'são paulo', to: 'São Paulo' }]
+        await core.call('save_settings', { ...settings, replacements })
+        mainWindow.webContents.reload() // so the window sees the new word
+        const path = join(app.getPath('userData'), 'dictionary.csv')
+        const saved = new Promise<string>((resolve) => {
+          setTimeout(() => resolve('no file was offered'), 15_000)
+          mainWindow.webContents.session.once('will-download', (_e, item) => {
+            item.setSavePath(path) // instead of asking where
+            item.once('done', (_done, state) => resolve(state))
+          })
+        })
+        const clicked = await waitFor(
+          mainWindow,
+          `(() => {
+            const button = (text) => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text)
+            button('Dictionary')?.click()
+            const save = button('Save to a file')
+            save?.click()
+            return save !== undefined
+          })()`
+        )
+        if (!clicked) return 'there was no button to save it'
+        const state = await saved
+        await core.call('save_settings', settings)
+        if (state !== 'completed') return state
+        return readFileSync(path, 'utf8').includes('são paulo,São Paulo') || 'the file does not hold the words'
+      }
+    ],
+    [
       // Showing it must not depend on the main window, which is usually closed to the tray.
       'the listening indicator appears while the main window is hidden',
       async () => {

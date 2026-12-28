@@ -35,7 +35,8 @@ const names = (text: string, pattern: RegExp): string[] =>
   [...new Set([...text.matchAll(pattern)].map((m) => m[1]))].sort()
 
 describe('engine and interface speak the same language', () => {
-  const engine = readdirSync('core/src')
+  const engine = readdirSync('core/src', { recursive: true })
+    .map(String)
     .filter((file) => file.endsWith('.rs') && !file.includes('test'))
     .map((file) => readFileSync(`core/src/${file}`, 'utf8'))
     .join('\n')

@@ -1,10 +1,67 @@
 import { useEffect, useState } from 'react'
-import type { Settings } from '../../../shared/types'
+import type { MicrophoneTest, Settings } from '../../../shared/types'
 import type { AppState } from '../App'
 import { Field, Toggle } from '../components'
+import { errorText } from '../format'
 import { ShortcutGrid, ShortcutInput } from '../shortcuts'
 
 const isLinux = navigator.platform.toLowerCase().includes('linux')
+
+const HEARD: Record<MicrophoneTest['heard'], string> = {
+  good: 'Sounds good. Sayso hears you well.',
+  quiet: 'Very quiet. Move closer, or turn the microphone up in your sound settings.',
+  loud: 'Too loud, so it is distorted. Move back, or turn the microphone down in your sound settings.',
+  silent: 'Nothing was heard. Check that the microphone is on, not muted, and the right one.'
+}
+
+function MicrophoneCheck({ device }: { device: string | null }): React.JSX.Element {
+  const [listening, setListening] = useState(false)
+  const [level, setLevel] = useState(0)
+  const [result, setResult] = useState<string | null>(null)
+
+  // What was found is about another microphone now.
+  useEffect(() => setResult(null), [device])
+
+  useEffect(() => {
+    if (!listening) return
+    return window.stt.on('level', (value) => setLevel(Math.min(1, Math.pow(value * 9, 0.7))))
+  }, [listening])
+
+  const test = async (): Promise<void> => {
+    setResult(null)
+    setLevel(0)
+    setListening(true)
+    try {
+      const { heard, missing } = await window.stt.call('test_microphone')
+      const instead = missing ? `${missing} is not connected, so the default microphone was tested. ` : ''
+      setResult(instead + HEARD[heard])
+    } catch (err) {
+      setResult(errorText(err))
+    } finally {
+      setListening(false)
+    }
+  }
+
+  return (
+    <Field
+      label="Test"
+      hint={
+        listening
+          ? 'Say something, the way you normally would…'
+          : (result ?? 'Listens for four seconds. Nothing is kept or sent anywhere.')
+      }
+    >
+      {listening && (
+        <span className="mic-level" aria-hidden="true">
+          <i style={{ width: `${level * 100}%` }} />
+        </span>
+      )}
+      <button type="button" className="btn" disabled={listening} onClick={() => void test()}>
+        {listening ? 'Listening…' : 'Test the microphone'}
+      </button>
+    </Field>
+  )
+}
 
 export function SettingsPage(s: AppState): React.JSX.Element {
   const [devices, setDevices] = useState<string[]>([])
@@ -135,6 +192,7 @@ export function SettingsPage(s: AppState): React.JSX.Element {
               ))}
             </select>
           </Field>
+          <MicrophoneCheck device={settings.input_device} />
         </div>
       </section>
 

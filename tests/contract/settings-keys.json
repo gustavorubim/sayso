@@ -17,6 +17,7 @@
   "rewrite_model",
   "rewrite_prompt",
   "rewrite_shortcut",
+  "rewrite_style",
   "save_history",
   "shortcut",
   "show_overlay",
