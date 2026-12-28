@@ -6,6 +6,7 @@ import type {
   CoreEvents,
   HistoryItem,
   ModelInfo,
+  MicrophoneTest,
   Problems,
   Settings,
   Spending,
@@ -39,6 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   typing_rewrite_mode: 'hold',
   rewrite_model: 'anthropic/claude-haiku-5.5',
   rewrite_prompt: 'Fix typos.',
+  rewrite_style: 'plain',
   capture_enabled: false,
   capture_shortcut: 'Ctrl+Shift+Alt+KeyH',
   cancel_shortcut: '',
@@ -109,6 +111,8 @@ export interface FakeCore {
   update: UpdateState
   problems: Problems
   unwritten: Unwritten | null
+  /** What the microphone test finds, or the error it fails with. */
+  microphone: MicrophoneTest | string
   /** What trying again answers, or the error it fails with. */
   retry: Unwritten | string | null
   shownLog: number
@@ -152,6 +156,7 @@ export function fakeCore(initial: Initial = {}): FakeCore {
     update: { state: 'none' },
     problems: initial.problems ?? {},
     unwritten: initial.unwritten ?? null,
+    microphone: { heard: 'good', missing: null },
     retry: null,
     shownLog: 0,
     failNextSave: null,
@@ -207,6 +212,9 @@ export function fakeCore(initial: Initial = {}): FakeCore {
           }
           case 'list_input_devices':
             return ['Built-in Microphone', 'USB Microphone']
+          case 'test_microphone':
+            if (typeof core.microphone === 'string') throw new Error(core.microphone)
+            return core.microphone
           case 'get_history':
             return core.history
           case 'delete_history_item': {

@@ -35,5 +35,6 @@
   "capture_enabled": true,
   "capture_shortcut": "Ctrl+Alt+KeyC",
   "cancel_shortcut": "F16",
-  "again_shortcut": "F17"
+  "again_shortcut": "F17",
+  "rewrite_style": "email"
 }

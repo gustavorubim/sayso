@@ -1,8 +1,16 @@
 import { useEffect, useState } from 'react'
+import type { Settings } from '../../../shared/types'
 import type { AppState } from '../App'
 import { Field, Toggle } from '../components'
 import { errorText } from '../format'
 import { ShortcutGrid } from '../shortcuts'
+
+const STYLES: Record<Settings['rewrite_style'], { name: string; hint: string }> = {
+  plain: { name: 'As you said it', hint: 'Only follows the instructions below.' },
+  email: { name: 'Email', hint: 'Complete, polite sentences in short paragraphs.' },
+  chat: { name: 'Chat message', hint: 'Short and relaxed, in one paragraph.' },
+  notes: { name: 'Notes', hint: 'One short point per line.' }
+}
 
 export function RewritePage(s: AppState): React.JSX.Element {
   const { settings, update } = s
@@ -169,6 +177,27 @@ export function RewritePage(s: AppState): React.JSX.Element {
                 <option key={id} value={id} />
               ))}
             </datalist>
+          </Field>
+          <Field
+            label="Style"
+            hint={
+              STYLES[settings.rewrite_style].hint +
+              (settings.rewrite_style === 'email' || settings.rewrite_style === 'notes'
+                ? ' New lines are added only when text is pasted or copied. While typing, Enter could send your message.'
+                : '')
+            }
+          >
+            <select
+              value={settings.rewrite_style}
+              onChange={(e) => void update({ rewrite_style: e.target.value as Settings['rewrite_style'] })}
+              aria-label="Style"
+            >
+              {Object.entries(STYLES).map(([id, { name }]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
           </Field>
           <div className="row row-stacked">
             <label className="row-text" htmlFor="rewrite-prompt">

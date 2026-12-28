@@ -1,20 +1,48 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { AppState } from '../App'
 import { Toggle } from '../components'
+import { fromCsv, merge, toCsv } from '../dictionary'
+import { errorText } from '../format'
 
 export function DictionaryPage(s: AppState): React.JSX.Element {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
+  const [note, setNote] = useState<string | null>(null)
+  const file = useRef<HTMLInputElement>(null)
   const list = s.settings.replacements
 
   const add = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     const spoken = from.trim()
     if (!spoken) return
-    const rest = list.filter((r) => r.from.toLowerCase() !== spoken.toLowerCase())
-    if (await s.update({ replacements: [...rest, { from: spoken, to }] })) {
+    if (await s.update({ replacements: merge(list, [{ from: spoken, to }]).list })) {
       setFrom('')
       setTo('')
+    }
+  }
+
+  const save = (): void => {
+    const url = URL.createObjectURL(new Blob([toCsv(list)], { type: 'text/csv' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'Sayso dictionary.csv'
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  }
+
+  const load = async (chosen: File | undefined): Promise<void> => {
+    if (!chosen) return
+    setNote(null)
+    try {
+      if (chosen.size > 5_000_000) throw new Error('This file is too large to be a dictionary.')
+      const { list: merged, news, changed, refused } = merge(list, fromCsv(await chosen.text()))
+      if (news + changed > 0 && !(await s.update({ replacements: merged }))) return
+      setNote(
+        `Added ${news}, changed ${changed}.` +
+          (refused > 0 ? ` Left out ${refused}: too long, or more than the dictionary can hold.` : '')
+      )
+    } catch (err) {
+      s.notify(errorText(err))
     }
   }
 
@@ -76,6 +104,33 @@ export function DictionaryPage(s: AppState): React.JSX.Element {
             </tbody>
           </table>
         )}
+        <div className="file-actions">
+          <button type="button" className="btn" onClick={() => file.current?.click()}>
+            Add from a file
+          </button>
+          <input
+            ref={file}
+            type="file"
+            accept=".csv,.tsv,.txt"
+            hidden
+            aria-label="Dictionary file"
+            onChange={(e) => {
+              void load(e.target.files?.[0])
+              e.target.value = '' // so the same file can be chosen again
+            }}
+          />
+          {list.length > 0 && (
+            <button type="button" className="btn" onClick={save}>
+              Save to a file
+            </button>
+          )}
+          <span className="quiet" role="status">
+            {note}
+          </span>
+        </div>
+        <p className="quiet fine-print">
+          The file is a table with two columns, what you say and what to write. Any spreadsheet can open it.
+        </p>
       </section>
 
       <section className="block panel">

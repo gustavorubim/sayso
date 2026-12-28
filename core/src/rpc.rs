@@ -76,6 +76,7 @@ const SLOW: &[&str] = &[
     "list_rewrite_models",
     "retry_unwritten",
     "rewrite_text",
+    "test_microphone",
     "transcribe_file",
 ];
 
@@ -145,6 +146,7 @@ pub(crate) fn dispatch(app: &Arc<App>, method: &str, params: Value) -> Result<Va
             Ok(Value::Null)
         }
         "list_input_devices" => to_value(audio::input_devices()),
+        "test_microphone" => to_value(app.test_microphone()?),
         "get_history" => to_value(app.history.lock().unwrap().clone()),
         "delete_history_item" => {
             let id = params

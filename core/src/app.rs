@@ -17,6 +17,7 @@ use crate::engine::{self, Engine};
 use crate::history::{self, HistoryItem};
 use crate::hotkey::{self, HotkeyCmd};
 use crate::paste::NotWritten;
+use crate::rewrite::Shape;
 use crate::settings::Settings;
 use crate::spending::{self, Hour, Spending};
 use crate::{cloud, models, paste, rewrite, rpc, textproc};
@@ -65,6 +66,17 @@ impl Kind {
 /// the clipboard back. It asks the last one before each step: that waits for a good moment, and
 /// answers `false` when the person has changed their mind.
 type Deliver = dyn Fn(&str, &str, bool, &dyn Fn() -> bool) -> Result<(), NotWritten> + Send + Sync;
+
+/// How long the microphone test listens.
+const MICROPHONE_TEST: Duration = Duration::from_secs(4);
+
+#[derive(Serialize)]
+pub struct MicrophoneTest {
+    /// See `audio::judge`.
+    heard: &'static str,
+    /// The chosen microphone, if it was not there and the default one was tested instead.
+    missing: Option<String>,
+}
 
 /// Said when words could not be written. See `Unwritten`.
 const KEPT: &str = "Nothing is lost: open Sayso to get it back.";
@@ -307,6 +319,27 @@ impl App {
         Ok(())
     }
 
+    /// Listens to the chosen microphone for a few seconds and says how well it hears. Neither the
+    /// sound nor any words leave this function: the interface may call it, and must not be able
+    /// to listen in.
+    pub fn test_microphone(&self) -> Result<MicrophoneTest, String> {
+        if self.flow.lock().unwrap().recording.is_some() {
+            return Err("Sayso is listening to you right now. Try again when you are done.".into());
+        }
+        let device = self.settings.lock().unwrap().input_device.clone();
+        let mut recorder = audio::start(Source::Microphone(device), None, || {})?;
+        let missing = recorder.missing.take();
+        std::thread::sleep(MICROPHONE_TEST);
+        let recording = recorder.finish()?;
+        match recording.ended {
+            Some(why) => Err(why),
+            None => Ok(MicrophoneTest {
+                heard: audio::judge(&recording.samples),
+                missing,
+            }),
+        }
+    }
+
     pub fn discard_unwritten(&self) {
         *self.unwritten.lock().unwrap() = Unwritten::default();
         rpc::emit("unwritten-changed", ());
@@ -406,6 +439,9 @@ impl App {
 
         if !matches!(new.timing.as_str(), "after" | "live") {
             new.timing = "after".into();
+        }
+        if !rewrite::STYLES.contains(&new.rewrite_style.as_str()) {
+            new.rewrite_style = "plain".into();
         }
         if new.rewrite_model.trim().is_empty() {
             new.rewrite_model = Settings::default().rewrite_model;
@@ -606,11 +642,10 @@ impl App {
             .unwrap()
             .clone()
             .ok_or("Add your OpenRouter API key first.")?;
-        let (model, prompt) = {
-            let s = self.settings.lock().unwrap();
-            (s.rewrite_model.clone(), s.rewrite_prompt.clone())
-        };
-        let (text, cost) = rewrite::rewrite(&key, &model, &prompt, text)?;
+        let s = self.settings.lock().unwrap().clone();
+        // Shown in the window, where a line break is harmless.
+        let shape = Shape::new(&s.rewrite_style, "copy");
+        let (text, cost) = rewrite::rewrite(&key, &s.rewrite_model, &s.rewrite_prompt, shape, text)?;
         self.charge(
             Usage {
                 cost,
@@ -1019,7 +1054,13 @@ impl App {
         self.set_rewriting(&cancelled);
         let key = self.api_key.lock().unwrap().clone();
         let rewritten = match key {
-            Some(key) => rewrite::rewrite(&key, &settings.rewrite_model, &settings.rewrite_prompt, &text),
+            Some(key) => rewrite::rewrite(
+                &key,
+                &settings.rewrite_model,
+                &settings.rewrite_prompt,
+                Shape::new(&settings.rewrite_style, settings.output_for(slot)),
+                &text,
+            ),
             None => Err("Add your OpenRouter API key under Rewrite first.".to_string()),
         };
         if let Ok((_, cost)) = &rewritten {

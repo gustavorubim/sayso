@@ -403,6 +403,53 @@ describe('dictionary', () => {
     await waitFor(() => expect(lastSave(core)?.replacements).toEqual([]))
   })
 
+  const chooseFile = (text: string): void => {
+    const input = screen.getByLabelText('Dictionary file')
+    fireEvent.change(input, { target: { files: [new File([text], 'words.csv', { type: 'text/csv' })] } })
+  }
+
+  it('adds words from a file, and says what it did', async () => {
+    const replacements = [{ from: 'one', to: '1' }]
+    const core = await start({ ...withModel, settings: { model_id: 'fast', replacements } })
+    await open('Dictionary')
+    chooseFile('When I say;Write\nOne;I\nacme;ACME Corp\n')
+    expect(await screen.findByText('Added 1, changed 1.')).toBeTruthy()
+    expect(lastSave(core)?.replacements).toEqual([
+      { from: 'One', to: 'I' },
+      { from: 'acme', to: 'ACME Corp' }
+    ])
+    // Nothing new: nothing to save.
+    chooseFile('acme,ACME Corp')
+    expect(await screen.findByText('Added 0, changed 0.')).toBeTruthy()
+    expect(core.callsTo('save_settings')).toHaveLength(1)
+  })
+
+  it('explains a file it cannot use and changes nothing', async () => {
+    const core = await start(withModel)
+    await open('Dictionary')
+    chooseFile('Dear diary')
+    expect((await screen.findByRole('alert')).textContent).toContain('two columns')
+    expect(core.callsTo('save_settings')).toEqual([])
+  })
+
+  it('saves the words to a file', async () => {
+    await start({ ...withModel, settings: { model_id: 'fast', replacements: [{ from: 'acme', to: 'ACME Corp' }] } })
+    await open('Dictionary')
+    let saved: Blob | undefined
+    const names: string[] = []
+    URL.createObjectURL = (blob) => {
+      saved = blob as Blob
+      return 'blob:dictionary'
+    }
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save to a file' }))
+    click.mockRestore()
+    expect(names).toEqual(['Sayso dictionary.csv'])
+    expect(await saved!.text()).toContain('acme,ACME Corp')
+  })
+
   it('switches spoken line breaks and filler removal', async () => {
     const core = await start(withModel)
     await open('Dictionary')
@@ -442,6 +489,36 @@ describe('history', () => {
     fireEvent.click(within(first).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(screen.queryByText('Send the report today.')).toBeNull())
     expect(core.callsTo('delete_history_item')).toEqual([{ id: 3 }])
+  })
+
+  it('teaches the dictionary a word that came out wrong', async () => {
+    const core = await start({ ...withModel, history })
+    await open('History')
+    const text = screen.getByText(history[0].text)
+    window.getSelection()!.setBaseAndExtent(text.firstChild!, 0, text.firstChild!, history[0].text.indexOf(' '))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Fix a word' })[0])
+    const wrong = screen.getByLabelText('What Sayso wrote') as HTMLInputElement
+    expect(wrong.value).toBe(history[0].text.split(' ')[0])
+
+    const add = screen.getByRole('button', { name: 'Add to dictionary' }) as HTMLButtonElement
+    expect(add.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('What it should be'), { target: { value: 'Bye' } })
+    fireEvent.click(add)
+    await waitFor(() => expect(lastSave(core)?.replacements).toEqual([{ from: wrong.value, to: 'Bye' }]))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the dictionary' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Dictionary' })).toBeTruthy()
+  })
+
+  it('does not take words marked somewhere else', async () => {
+    const core = await start({ ...withModel, history })
+    await open('History')
+    const other = screen.getByText(history[1].text)
+    window.getSelection()!.selectAllChildren(other)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Fix a word' })[0])
+    expect((screen.getByLabelText('What Sayso wrote') as HTMLInputElement).value).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('What Sayso wrote')).toBeNull()
+    expect(core.callsTo('save_settings')).toEqual([])
   })
 
   it('asks before deleting everything', async () => {
@@ -638,6 +715,28 @@ describe('settings', () => {
     })
   })
 
+  it('tests the microphone and says what to do', async () => {
+    const core = await start(withModel)
+    await open('Settings')
+    const test = async (says: RegExp): Promise<void> => {
+      fireEvent.click(screen.getByRole('button', { name: 'Test the microphone' }))
+      expect(screen.getByText(/^Say something/)).toBeTruthy()
+      expect(await screen.findByText(says)).toBeTruthy()
+    }
+    await test(/hears you well/)
+    core.microphone = { heard: 'quiet', missing: null }
+    await test(/^Very quiet/)
+    core.microphone = { heard: 'loud', missing: null }
+    await test(/^Too loud/)
+    core.microphone = { heard: 'silent', missing: 'USB Microphone' }
+    await test(/^USB Microphone is not connected.*Nothing was heard/)
+    core.microphone = 'No microphone found.'
+    await test(/^No microphone found/)
+    // Another microphone: the old result says nothing about it.
+    fireEvent.change(screen.getByLabelText('Input device'), { target: { value: 'USB Microphone' } })
+    await waitFor(() => expect(screen.queryByText(/^No microphone found/)).toBeNull())
+  })
+
   it('only offers to restore the clipboard when pasting', async () => {
     await start({ ...withModel, settings: { model_id: 'fast', output: 'copy' } })
     await open('Settings')
@@ -696,6 +795,10 @@ describe('rewrite', () => {
     fireEvent.change(modelField, { target: { value: 'openai/gpt-6-luna' } })
     fireEvent.blur(modelField)
     await waitFor(() => expect(lastSave(core)?.rewrite_model).toBe('openai/gpt-6-luna'))
+
+    fireEvent.change(screen.getByLabelText('Style'), { target: { value: 'email' } })
+    await waitFor(() => expect(lastSave(core)?.rewrite_style).toBe('email'))
+    expect(await screen.findByText(/Enter could send your message/)).toBeTruthy()
 
     const instructions = screen.getByLabelText(/Instructions/)
     fireEvent.change(instructions, { target: { value: 'Use British spelling.' } })

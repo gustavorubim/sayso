@@ -301,6 +301,26 @@ pub fn peak(samples: &[f32]) -> f32 {
     samples.iter().fold(0.0f32, |m, s| m.max(s.abs()))
 }
 
+/// How well a few seconds of speech at 16 kHz came through: `silent`, `quiet`, `loud` (so loud that
+/// it is distorted) or `good`.
+pub fn judge(samples: &[f32]) -> &'static str {
+    // The loudest twentieth of a second at each moment, so that a click does not count as speech.
+    let mut levels: Vec<f32> = samples.chunks(SAMPLE_RATE as usize / 20).map(rms).collect();
+    levels.sort_by(f32::total_cmp);
+    // People do not speak all the time: look at the loudest fifth.
+    let speech = levels.get(levels.len() * 4 / 5).copied().unwrap_or(0.0);
+    let clipped = samples.iter().filter(|s| s.abs() >= 0.99).count();
+    if peak(samples) < 0.004 {
+        "silent"
+    } else if clipped * 200 > samples.len() {
+        "loud"
+    } else if speech < 0.006 {
+        "quiet"
+    } else {
+        "good"
+    }
+}
+
 /// Converts mono audio at `rate` Hz to 16 kHz.
 pub fn resample(samples: &[f32], rate: u32) -> Vec<f32> {
     if rate == SAMPLE_RATE || samples.is_empty() {
@@ -334,6 +354,30 @@ pub fn linear_resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_microphone_test_tells_good_from_bad() {
+        // A second of quiet, then a second of a 200 Hz tone, twice.
+        let speech = |loudness: f32| -> Vec<f32> {
+            (0..4 * SAMPLE_RATE)
+                .map(|i| {
+                    let speaking = i / SAMPLE_RATE % 2 == 1;
+                    let wave = (i as f32 * 200.0 * std::f32::consts::TAU / SAMPLE_RATE as f32).sin();
+                    (wave * if speaking { loudness } else { 0.001 }).clamp(-1.0, 1.0)
+                })
+                .collect()
+        };
+        assert_eq!(judge(&[]), "silent");
+        assert_eq!(judge(&speech(0.0)), "silent");
+        assert_eq!(judge(&speech(0.005)), "quiet");
+        assert_eq!(judge(&speech(0.05)), "good");
+        assert_eq!(judge(&speech(0.8)), "good");
+        assert_eq!(judge(&speech(4.0)), "loud");
+        // A knock on the desk is not speech.
+        let mut knock = speech(0.0);
+        knock[8000..8100].fill(0.9);
+        assert_eq!(judge(&knock), "quiet");
+    }
 
     #[test]
     fn rms_and_peak() {

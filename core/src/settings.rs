@@ -51,6 +51,8 @@ pub struct Settings {
     pub rewrite_model: String,
     /// How the model should rewrite the dictation.
     pub rewrite_prompt: String,
+    /// What the result should look like, one of `rewrite::STYLES`.
+    pub rewrite_style: String,
     /// Whether the third shortcut, which transcribes the computer's own sound, is active.
     pub capture_enabled: bool,
     pub capture_shortcut: String,
@@ -100,6 +102,7 @@ impl Default for Settings {
             typing_rewrite_mode: "hold".into(),
             rewrite_model: "anthropic/claude-haiku-5.5".into(),
             rewrite_prompt: DEFAULT_REWRITE_PROMPT.into(),
+            rewrite_style: "plain".into(),
             capture_enabled: false,
             capture_shortcut: if cfg!(target_os = "macos") {
                 "Ctrl+Alt+KeyH".into()

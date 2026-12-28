@@ -100,6 +100,7 @@ fn unknown_values_are_replaced_with_safe_ones() {
     s.mode = "sideways".into();
     s.output = "telepathy".into();
     s.timing = "yesterday".into();
+    s.rewrite_style = "sonnet".into();
     s.rewrite_model = "   ".into();
     s.rewrite_prompt = String::new();
     app.save_settings(s).unwrap();
@@ -107,6 +108,7 @@ fn unknown_values_are_replaced_with_safe_ones() {
     assert_eq!(saved.mode, "hold");
     assert_eq!(saved.output, "paste");
     assert_eq!(saved.timing, "after");
+    assert_eq!(saved.rewrite_style, "plain");
     assert_eq!(saved.rewrite_model, Settings::default().rewrite_model);
     assert_eq!(saved.rewrite_prompt, Settings::default().rewrite_prompt);
 }
@@ -339,6 +341,15 @@ fn unknown_requests_are_errors() {
         .unwrap_err()
         .contains("unknown method"));
     assert!(dispatch(&app, "", Value::Null).is_err());
+}
+
+#[test]
+fn the_microphone_is_not_tested_while_somebody_dictates() {
+    let (app, _) = app();
+    app.fake_recording(crate::hotkey::PASTE);
+    let refused = dispatch(&app, "test_microphone", Value::Null).unwrap_err();
+    assert!(refused.contains("listening to you"), "{refused}");
+    assert_eq!(app.status().phase, "recording", "and the dictation goes on");
 }
 
 #[test]
